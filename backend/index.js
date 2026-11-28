@@ -3,9 +3,9 @@
 import app from "./app.js";
 import internalCertificate from "./internal/certificate.js";
 import { quarantineOrphanedHostConfigs, refreshAcmeHostConfigs } from "./internal/acme-config-refresh.js";
-import { startAnalyticsCollector } from "./internal/proxy-analytics.js";
+import { upgradeExistingAnalyticsHostConfigs } from "./internal/proxy-analytics.js";
+import { startAnalyticsWorker } from "./internal/analytics-executor.js";
 import { initializeNodeBlocking } from "./internal/analytics-blocking.js";
-import { startStreamCollector } from "./internal/stream-analytics.js";
 import internalDatabaseManager from "./internal/database-manager.js";
 import internalIpRanges from "./internal/ip_ranges.js";
 import internalInstanceSync from "./internal/instance-sync.js";
@@ -50,8 +50,10 @@ async function appStart() {
 			internalCertificate.initTimer();
 			try { initializeNodeBlocking(); }
 			catch (err) { logger.error(`Analytics blocking activation failed: ${err.message}`); }
-			startAnalyticsCollector();
-			startStreamCollector();
+			if (process.env.NPM_ANALYTICS_ENABLED !== "false") {
+				try { upgradeExistingAnalyticsHostConfigs(); startAnalyticsWorker(); }
+				catch (err) { logger.warn(`Analytics activation failed: ${err.message}`); }
+			}
 			internalIpRanges.initTimer();
 			internalInstanceSync.initTimer();
 			internalDatabaseManager.initWatcher();

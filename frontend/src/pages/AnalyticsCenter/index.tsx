@@ -4,7 +4,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   IconActivity, IconChartBar, IconRefresh, IconServer, IconTransfer,
 } from "@tabler/icons-react";
-import { getNodeAnalytics, type HttpStatusClass, type NodeFilters, type NodeHours } from "src/api/backend";
+import { getNodeAnalytics, getAnalyticsHostSelector, type HttpStatusClass, type NodeFilters, type NodeHours } from "src/api/backend";
 import { HasPermission } from "src/components";
 import { ADMIN, VIEW } from "src/modules/Permissions";
 import { formatDate, routeName } from "./Shared";
@@ -44,11 +44,12 @@ export default function AnalyticsCenter() {
   const report = useQuery({
     queryKey: ["analytics-center-report", hours, hostId, statusClass],
     queryFn: () => getNodeAnalytics(filters),
-    refetchInterval: 30000,
+    refetchInterval: hours === 1 ? 30000 : 60000,
+    staleTime: 25000,
   });
   const hostsQuery = useQuery({
     queryKey: ["analytics-center-host-selector"],
-    queryFn: () => getNodeAnalytics({ hours: 168 }),
+    queryFn: getAnalyticsHostSelector,
     staleTime: 120000,
     refetchInterval: 120000,
   });

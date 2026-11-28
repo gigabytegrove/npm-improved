@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import net from "node:net";
 import Database from "better-sqlite3";
+import { configureAnalyticsStorage, createRetentionMaintenance } from "./analytics-storage.js";
 import { parseAnalyticsEvent } from "../lib/proxy-analytics.js";
 import { global as logger } from "../logger.js";
 
@@ -26,7 +27,10 @@ export function analyticsSourceId(filename) {
 let database = null;
 let timer = null;
 let busy = false;
-let cleanupAt = 0;
+const maintainHttp = createRetentionMaintenance([
+  {table:"analytics_event", column:"occurred_at", days:RAW_DAYS},
+  {table:"analytics_hour", column:"bucket", days:ROLLUP_DAYS},
+]);
 
 const numberOrNull = (value) => {
   if (value === undefined || value === null || value === "" || value === "-") return null;
@@ -82,6 +86,7 @@ function getDb() {
   const db = new Database(DATABASE_PATH);
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
+  configureAnalyticsStorage(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS analytics_cursor (
       inode_key TEXT PRIMARY KEY,
@@ -279,14 +284,7 @@ export function ingestAnalyticsLogs() {
       try { processed += processFile(name, hostId, deadline); }
       catch (error) { logger.warn(`Analytics ingestion skipped ${name}: ${error.message}`); }
     }
-    if (Date.now() - cleanupAt > 3600000) {
-      const db = getDb();
-      db.prepare("DELETE FROM analytics_event WHERE occurred_at < ?")
-        .run(Math.floor(Date.now() / 1000) - RAW_DAYS * 86400);
-      db.prepare("DELETE FROM analytics_hour WHERE bucket < ?")
-        .run(Math.floor(Date.now() / 1000) - ROLLUP_DAYS * 86400);
-      cleanupAt = Date.now();
-    }
+    maintainHttp(getDb());
     return processed;
   } finally {
     busy = false;
@@ -383,10 +381,12 @@ export function upgradeExistingAnalyticsHostConfigs() {
   }
 }
 
-export function startAnalyticsCollector() {
+export function startAnalyticsCollector({upgradeConfigs = true} = {}) {
   if (timer || process.env.NPM_ANALYTICS_ENABLED === "false") return;
-  try { getDb(); upgradeExistingAnalyticsHostConfigs(); ingestAnalyticsLogs(); }
-  catch (error) { logger.warn(`Analytics storage unavailable: ${error.message}`); }
+  if (upgradeConfigs) {
+    try { upgradeExistingAnalyticsHostConfigs(); }
+    catch (error) { logger.warn(`Analytics configuration activation failed: ${error.message}`); }
+  }
   timer = setInterval(() => {
     try { ingestAnalyticsLogs(); }
     catch (error) { logger.warn(`Analytics collection error: ${error.message}`); }
@@ -421,12 +421,16 @@ function breakdown(db, hostId, since, column) {
     ORDER BY requests DESC LIMIT 12`).all(hostId, since);
 }
 
-function exactPercentile(db, hostId, since, count, percentile) {
-  if (!count) return null;
-  const index = Math.max(0, Math.ceil(count * percentile) - 1);
-  return db.prepare(`SELECT duration_ms FROM analytics_event WHERE host_id=?
-    AND occurred_at>=? AND duration_ms IS NOT NULL
-    ORDER BY duration_ms LIMIT 1 OFFSET ?`).get(hostId, since, index)?.duration_ms ?? null;
+export function exactAnalyticsPercentiles(db, where, args, count) {
+  if (!count) return {p50:null,p95:null,p99:null};
+  const ranks = [0.5,0.95,0.99].map(p => Math.max(1,Math.ceil(count*p)));
+  return db.prepare(`WITH ranked AS (
+    SELECT duration_ms, ROW_NUMBER() OVER (ORDER BY duration_ms) AS rank
+    FROM analytics_event WHERE ${where} AND duration_ms IS NOT NULL
+  ) SELECT MAX(CASE WHEN rank=? THEN duration_ms END) AS p50,
+    MAX(CASE WHEN rank=? THEN duration_ms END) AS p95,
+    MAX(CASE WHEN rank=? THEN duration_ms END) AS p99
+    FROM ranked WHERE rank IN (?,?,?)`).get(...args,...ranks,...ranks);
 }
 
 export function getHostAnalytics(hostId, hours = 24) {
@@ -464,9 +468,7 @@ export function getHostAnalytics(hostId, hours = 24) {
     WHERE host_id=? AND occurred_at>=? AND duration_ms IS NOT NULL`).get(hostId, since).n;
   const latency = {
     samples,
-    p50: useRollup ? null : exactPercentile(db, hostId, since, samples, 0.5),
-    p95: useRollup ? null : exactPercentile(db, hostId, since, samples, 0.95),
-    p99: useRollup ? null : exactPercentile(db, hostId, since, samples, 0.99),
+    ...exactAnalyticsPercentiles(db,"host_id=? AND occurred_at>=?",[hostId,since],samples),
   };
   const grouped = useRollup ? { domains: [], methods: [], paths: [], devices: [], upstreams: [] } : {
     domains: breakdown(db, hostId, since, "domain"),

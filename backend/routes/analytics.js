@@ -1,6 +1,5 @@
 import express from "express";
-import { getNodeProfile } from "../internal/analytics-profiles.js";
-import { getHostTrafficIntelligence } from "../internal/host-traffic-intelligence.js";
+import { runAnalytics } from "../internal/analytics-executor.js";
 import os from "node:os";
 import { getServingNodeHostname } from "../lib/node-identity.js";
 import jwtdecode from "../lib/express/jwt-decode.js";
@@ -9,15 +8,8 @@ import internalProxyHost from "../internal/proxy-host.js";
 import internalRedirectionHost from "../internal/redirection-host.js";
 import internalDeadHost from "../internal/dead-host.js";
 import internalStream from "../internal/stream.js";
-import { getNodeStreamAnalytics } from "../internal/stream-analytics.js";
 import internalInstanceSync from "../internal/instance-sync.js";
-import {
-  exportNodeAnalyticsCsv,
-  getNodeAnalytics,
-  getNodeAnalyticsRequests,
-  getNodeDimension,
-  parseNodeFilters,
-} from "../internal/node-analytics.js";
+import { parseNodeFilters } from "../internal/node-analytics.js";
 
 const router = express.Router({ caseSensitive: true, strict: true, mergeParams: true });
 
@@ -48,12 +40,28 @@ const reportFilters = (query) => ({
   connection_id: query.connection_id,
 });
 
+router.get("/node/hosts", async (req,res,next)=>{
+  try {
+    await authorize(res);
+    const [rows,proxies,redirects,dead]=await Promise.all([
+      runAnalytics("getAnalyticsHostSelector"),internalProxyHost.getAll(res.locals.access),
+      internalRedirectionHost.getAll(res.locals.access),internalDeadHost.getAll(res.locals.access)]);
+    const maps={proxy:new Map(proxies.map(h=>[Number(h.id),h])),
+      redirection:new Map(redirects.map(h=>[Number(h.id),h])),dead:new Map(dead.map(h=>[Number(h.id),h]))};
+    res.status(200).send({hosts:rows.map(row=>{
+      const identity=routeIdentity(row.host_id), configured=maps[identity.kind]?.get(identity.routeId);
+      return {...row,kind:identity.kind,route_id:identity.routeId,domains:configured?.domain_names||[],
+        configured:Boolean(configured)||identity.kind==="default"||identity.kind==="fallback",
+        enabled:identity.kind==="proxy"&&configured?Boolean(configured.enabled):null};
+    })});
+  }catch(err){next(err);}
+});
 router.get("/node", async (req, res, next) => {
   try {
     await authorize(res);
     const filters = reportFilters(req.query);
     const [report, hosts, redirects, deadHosts, streams, sync] = await Promise.all([
-      Promise.resolve().then(() => getNodeAnalytics(filters)),
+      runAnalytics("getNodeAnalytics", filters),
       internalProxyHost.getAll(res.locals.access),
       internalRedirectionHost.getAll(res.locals.access),
       internalDeadHost.getAll(res.locals.access),
@@ -64,7 +72,7 @@ router.get("/node", async (req, res, next) => {
     const configured = new Map(hosts.map((host) => [Number(host.id), Boolean(host.enabled)]));
     const redirectDomains = new Map(redirects.map((host) => [Number(host.id), host.domain_names || []]));
     const deadDomains = new Map(deadHosts.map((host) => [Number(host.id), host.domain_names || []]));
-    const streamReport = getNodeStreamAnalytics(filters.hours);
+    const streamReport = await runAnalytics("getNodeStreamAnalytics", filters.hours);
     res.status(200).send({
       ...report,
       stream_traffic: {
@@ -111,7 +119,7 @@ router.get("/node/hosts/:source/live", async (req, res, next) => {
     const minutes = req.query.minutes === undefined ? 15 : Number(req.query.minutes);
     if (req.params.source.trim() !== String(source) || !Number.isSafeInteger(minutes))
       throw new RangeError("Invalid traffic window or analytics source");
-    res.status(200).send(getHostTrafficIntelligence(source, minutes));
+    res.status(200).send(await runAnalytics("getHostTrafficIntelligence", source, minutes));
   } catch (err) { next(err); }
 });
 
@@ -121,14 +129,14 @@ router.get("/node/requests", async (req, res, next) => {
     const filters = reportFilters(req.query);
     const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
     const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
-    res.status(200).send(getNodeAnalyticsRequests(filters, limit, offset));
+    res.status(200).send(await runAnalytics("getNodeAnalyticsRequests", filters, limit, offset));
   } catch (err) { next(err); }
 });
 
 router.get("/node/dimensions/:kind", async (req, res, next) => {
   try {
     await authorize(res);
-    res.status(200).send(getNodeDimension(req.params.kind, reportFilters(req.query), {
+    res.status(200).send(await runAnalytics("getNodeDimension", req.params.kind, reportFilters(req.query), {
       search: req.query.search || "",
       limit: req.query.limit === undefined ? 50 : Number(req.query.limit),
       offset: req.query.offset === undefined ? 0 : Number(req.query.offset),
@@ -142,14 +150,14 @@ router.get("/node/profiles/:kind", async (req, res, next) => {
     const kind = req.params.kind;
     if (!["ips", "user-agents"].includes(kind)) throw new RangeError("Unsupported profile");
     const value = req.query.value;
-    res.status(200).send(getNodeProfile(kind, value, reportFilters(req.query)));
+    res.status(200).send(await runAnalytics("getNodeProfile", kind, value, reportFilters(req.query)));
   } catch (err) { next(err); }
 });
 
 router.get("/node/export", async (req, res, next) => {
   try {
     await authorize(res);
-    const result = exportNodeAnalyticsCsv(reportFilters(req.query));
+    const result = await runAnalytics("exportNodeAnalyticsCsv", reportFilters(req.query));
     res.set("Content-Type", "text/csv; charset=utf-8");
     res.set("Content-Disposition", 'attachment; filename="npmi-node-analytics.csv"');
     res.set("X-Analytics-Truncated", String(result.truncated));

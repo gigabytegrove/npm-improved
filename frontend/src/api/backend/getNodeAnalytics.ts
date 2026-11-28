@@ -113,6 +113,9 @@ export async function getNodeAnalytics(filters: NodeFilters): Promise<NodeReport
     ...(filters.statusClass ? { statusClass: filters.statusClass } : {}),
   }});
 }
+export async function getAnalyticsHostSelector(): Promise<{hosts: NodeHost[]}> {
+  return api.get({url:"/analytics/node/hosts"});
+}
 export async function getNodeAnalyticsRequests(
   filters: NodeFilters,
   offset = 0,

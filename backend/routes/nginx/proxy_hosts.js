@@ -1,7 +1,7 @@
 import express from "express";
 import fs from "node:fs";
 import internalProxyHost from "../../internal/proxy-host.js";
-import { getHostAnalytics, getHostRequests, exportHostAnalyticsCsv } from "../../internal/proxy-analytics.js";
+import { runAnalytics } from "../../internal/analytics-executor.js";
 import jwtdecode from "../../lib/express/jwt-decode.js";
 import apiValidator from "../../lib/validator/api.js";
 import validator from "../../lib/validator/index.js";
@@ -290,7 +290,7 @@ router
         return res.status(400).send({ error: { code: 400, message: "Invalid analytics parameters" } });
       await res.locals.access.can("proxy_hosts:get", id);
       await internalProxyHost.get(res.locals.access, { id });
-      res.status(200).send(getHostAnalytics(id, hours));
+      res.status(200).send(await runAnalytics("getHostAnalytics", id, hours));
     } catch (err) { next(err); }
   });
 
@@ -312,7 +312,7 @@ router
         return res.status(400).send({ error: { code: 400, message: "Invalid analytics request filters" } });
       await res.locals.access.can("proxy_hosts:get", id);
       await internalProxyHost.get(res.locals.access, { id });
-      res.status(200).send(getHostRequests(id, hours, limit, offset, status));
+      res.status(200).send(await runAnalytics("getHostRequests", id, hours, limit, offset, status));
     } catch (err) { next(err); }
   });
 
@@ -329,7 +329,7 @@ router
         return res.status(400).send({ error: { code: 400, message: "Invalid export window" } });
       await res.locals.access.can("proxy_hosts:get", id);
       await internalProxyHost.get(res.locals.access, { id });
-      const result = exportHostAnalyticsCsv(id, hours);
+      const result = await runAnalytics("exportHostAnalyticsCsv", id, hours);
       res.set("Content-Type", "text/csv; charset=utf-8");
       res.set("Content-Disposition", `attachment; filename="npmi-host-${id}-analytics.csv"`);
       res.set("X-Analytics-Truncated", String(result.truncated));

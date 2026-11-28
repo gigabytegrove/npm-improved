@@ -54,3 +54,7 @@ The new **Live Host Traffic** view is reached from **HTTP Routes → Live traffi
 - This feature reads completed ingested requests, not active sockets, TCP packets, raw application payloads or unrecorded traffic.
 
 High-confidence host-specific deny rules, reversible temporary blocks, trusted bot verification, ASN/country enrichment and remote multi-node aggregation require additional security and performance work; they are not part of this initial live view.
+
+## Large and low-memory installations
+
+Analytics reporting and collection use a dedicated worker and a bounded queue. Identical reports use a short-lived, size-bounded cache. The route selector reads hourly aggregates. The SQLite page-cache target is 8 MiB per connection; temporary sorts use disk. Retention starts after five minutes and removes at most 5,000 expired rows per table per pass, preserving configured retention. A time index is built outside startup if sufficient disk is available; otherwise maintenance uses bounded rowid scans. Large first-upgrade index creation can temporarily increase disk I/O. No database reset or automatic VACUUM is performed. Compare anonymous memory and MemAvailable, not raw cache-inclusive memory usage.

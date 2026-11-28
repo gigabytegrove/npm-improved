@@ -6,7 +6,7 @@
  * Route access is limited to settings:get (administrator) because this API
  * deliberately aggregates ALL hosts, including hosts owned by other users.
  */
-import { getAnalyticsDatabase, getAnalyticsRetention } from "./proxy-analytics.js";
+import { getAnalyticsDatabase, getAnalyticsRetention, exactAnalyticsPercentiles } from "./proxy-analytics.js";
 
 export const NODE_WINDOWS = [1, 24, 168, 720, 2160];
 export const NODE_STATUS_CLASSES = ["2xx", "3xx", "4xx", "5xx"];
@@ -130,13 +130,7 @@ export function getNodeAnalytics(filters) {
   };
   const latencySamples = rollup ? 0 : db.prepare(`SELECT COUNT(*) AS n FROM analytics_event
     WHERE ${rawWhere} AND duration_ms IS NOT NULL`).get(...rawArgs).n;
-  const percentile = (percentage) => {
-    if (rollup || latencySamples === 0) return null;
-    const offset = Math.max(0, Math.ceil(latencySamples * percentage) - 1);
-    return db.prepare(`SELECT duration_ms FROM analytics_event
-      WHERE ${rawWhere} AND duration_ms IS NOT NULL
-      ORDER BY duration_ms LIMIT 1 OFFSET ?`).get(...rawArgs, offset)?.duration_ms ?? null;
-  };
+  const latencyPercentiles = exactAnalyticsPercentiles(db,rawWhere,rawArgs,latencySamples);
   const userAgents = rollup ? [] : db.prepare(`SELECT user_agent AS label, COUNT(*) AS requests,
     SUM(bytes_out) AS bytes_out FROM analytics_event WHERE ${rawWhere}
     AND user_agent IS NOT NULL GROUP BY user_agent ORDER BY requests DESC LIMIT 60`).all(...rawArgs)
@@ -178,7 +172,7 @@ export function getNodeAnalytics(filters) {
     requests, bytes_out: bytesOut, bytes_in: bytesIn, status,
     active_hosts: totalHosts,
     server_error_rate: requests ? status["5xx"] / requests : 0,
-    latency_ms: { samples: latencySamples, p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) },
+    latency_ms: { samples: latencySamples, ...latencyPercentiles },
     first_seen: firstLast.first_seen === null ? null : new Date(firstLast.first_seen * 1000).toISOString(),
     last_seen: firstLast.last_seen === null ? null : new Date(firstLast.last_seen * 1000).toISOString(),
     last_ingested_at: lastIngestion === null ? null : new Date(lastIngestion).toISOString(),
@@ -359,4 +353,12 @@ export function getNodeDimension(kind, filters = {}, options = {}) {
       last_seen: new Date(row.last_seen * 1000).toISOString(),
     })),
   };
+}
+
+export function getAnalyticsHostSelector() {
+  const since = Math.floor(Date.now()/3600000)*3600 - 168*3600;
+  return getAnalyticsDatabase().prepare(`SELECT host_id, SUM(requests) AS requests,
+    SUM(bytes_out) AS bytes_out, SUM(bytes_in) AS bytes_in,
+    SUM(CASE WHEN status_band='5xx' THEN requests ELSE 0 END) AS errors
+    FROM analytics_hour WHERE bucket>=? GROUP BY host_id ORDER BY requests DESC`).all(since);
 }

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getAnalyticsDatabase, getAnalyticsRetention } from "./proxy-analytics.js";
 import { global as logger } from "../logger.js";
+import { createRetentionMaintenance } from "./analytics-storage.js";
 
 // Stream sessions are not HTTP requests. Count them separately to avoid
 // misrepresenting TCP/UDP traffic as web request activity.
@@ -11,7 +12,10 @@ const CHUNK = 512 * 1024;
 let initialized = false;
 let timer = null;
 let busy = false;
-let lastPrune = 0;
+const maintainStreams = createRetentionMaintenance([
+  {table:"analytics_stream_event",column:"occurred_at",days:getAnalyticsRetention().rawDays},
+  {table:"analytics_stream_hour",column:"bucket",days:getAnalyticsRetention().rollupDays},
+]);
 
 export function streamSourceId(name) {
   const match = SOURCE.exec(name);
@@ -139,22 +143,13 @@ export function ingestStreamLogs() {
       try { count+=ingestFile(file,id); }
       catch(error) { logger.warn(`Stream analytics ingestion skipped ${file}: ${error.message}`); }
     }
-    if(Date.now()-lastPrune>3600000) {
-      const connection = db();
-      const retention = getAnalyticsRetention();
-      connection.prepare("DELETE FROM analytics_stream_event WHERE occurred_at<?")
-        .run(Math.floor(Date.now()/1000)-retention.rawDays*86400);
-      connection.prepare("DELETE FROM analytics_stream_hour WHERE bucket<?")
-        .run(Math.floor(Date.now()/1000)-retention.rollupDays*86400);
-      lastPrune=Date.now();
-    }
+    maintainStreams(db());
     return count;
   } finally {busy=false;}
 }
 
 export function startStreamCollector() {
   if(timer || process.env.NPM_ANALYTICS_ENABLED==="false") return;
-  try {db(); ingestStreamLogs();} catch(error) {logger.warn(`Stream analytics unavailable: ${error.message}`);}
   timer=setInterval(()=>{
     try {ingestStreamLogs();} catch(error) {logger.warn(`Stream analytics error: ${error.message}`);}
   },10000);
