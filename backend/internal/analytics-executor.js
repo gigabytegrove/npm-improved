@@ -25,6 +25,7 @@ export function startAnalyticsWorker(){
       job.reject(e);
     }else job.resolve(message.value);
     dispatch();
+    if(!active && !queue.length) instance.unref();
   });
   instance.on("error",error=>fail(instance,error));
   instance.on("exit",code=>fail(instance,new Error(`Worker exited (${code})`)));
@@ -32,9 +33,9 @@ export function startAnalyticsWorker(){
 }
 function dispatch(){
   if(active||!queue.length||!worker)return;
-  active=queue.shift();clearTimeout(active.timer);
+  active=queue.shift();clearTimeout(active.timer);worker.ref();
   try{worker.postMessage({id:active.id,operation:active.operation,args:active.args});}
-  catch(error){const job=active;active=undefined;job.reject(error);dispatch();}
+  catch(error){const job=active;active=undefined;job.reject(error);dispatch();if(!active && !queue.length)worker?.unref();}
 }
 export function runAnalytics(operation,...args){
   if(queue.length>=8)return Promise.reject(unavailable("Analytics is busy; retry shortly"));
@@ -47,4 +48,13 @@ export function runAnalytics(operation,...args){
     },30000);
     job.timer.unref();queue.push(job);dispatch();
   });
+}
+
+// Used after the test has drained its requests; intentional exit does not restart collection.
+export async function stopAnalyticsWorker(){
+  const instance=worker;
+  worker=undefined;
+  if(active){active.reject(unavailable("Analytics worker stopped"));active=undefined;}
+  for(const job of queue.splice(0)){clearTimeout(job.timer);job.reject(unavailable("Analytics worker stopped"));}
+  if(instance) await instance.terminate();
 }

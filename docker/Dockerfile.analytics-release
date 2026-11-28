@@ -1,0 +1,38 @@
+# Local release only; immutable checksum-verified OCI contexts supplied by publisher.
+FROM --platform=$BUILDPLATFORM node:24.22.1-bookworm AS frontend-builder
+RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=development NODE_OPTIONS=--openssl-legacy-provider
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/yarn.lock ./
+RUN test "$(node -v)" = v24.22.1 && test "$(yarn --version)" = 1.22.22 && yarn install --frozen-lockfile --non-interactive --network-timeout 180000
+COPY frontend/ ./
+ARG BUILD_VERSION
+RUN node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
+RUN yarn locale-compile && yarn vitest run src/pages/Settings/Firewall.test.ts src/modules/instanceFirewallVisibility.test.ts src/hooks/useReleaseChannel.test.tsx src/modules/copyText.test.ts && yarn build
+
+FROM npmi_host_base AS qualified
+WORKDIR /app
+COPY backend/ /app/
+RUN set -eux; \
+    test "$(node -p 'process.versions.node')" = 24.22.1; \
+    for file in internal/analytics-storage.js internal/analytics-worker.js internal/analytics-executor.js internal/proxy-analytics.js internal/node-analytics.js internal/stream-analytics.js routes/analytics.js routes/nginx/proxy_hosts.js index.js; do node --check "$file"; done; \
+    node --test test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/release-versions.test.js test/update-channels.test.js; \
+    printf '%s\n' qualified >/tmp/npmi-analytics-qualified
+ARG BUILD_VERSION
+RUN node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
+
+FROM npmi_target_base AS runtime
+ARG BUILD_VERSION
+ARG BUILD_COMMIT
+ARG BUILD_DATE
+ENV NPM_BUILD_VERSION="${BUILD_VERSION}" NPM_BUILD_COMMIT="${BUILD_COMMIT}" NPM_BUILD_DATE="${BUILD_DATE}"
+WORKDIR /app
+COPY backend/ /app/
+COPY --from=qualified /app/package.json /app/package.json
+COPY --from=qualified /tmp/npmi-analytics-qualified /usr/local/share/npmi-analytics-qualified
+COPY --from=frontend-builder /build/frontend/dist/ /app/frontend/
+LABEL org.opencontainers.image.title="NPM Improved" \
+      org.opencontainers.image.version="${BUILD_VERSION}" \
+      org.opencontainers.image.revision="${BUILD_COMMIT}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.source="https://github.com/gigabytegrove/npm-improved"

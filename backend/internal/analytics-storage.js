@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { global as logger } from "../logger.js";
 const BATCH = 5000;
 const START_DELAY = 300000;
 const RETRY = 3600000;
@@ -16,7 +17,7 @@ export function pruneAnalyticsBatch(db,table,column,cutoff,limit=BATCH) {
   if (TABLES.get(table)!==column || !Number.isSafeInteger(cutoff) ||
     !Number.isSafeInteger(limit) || limit<1 || limit>BATCH) throw new RangeError("Invalid retention batch");
   return db.prepare(`DELETE FROM ${table} WHERE rowid IN (
-    SELECT rowid FROM ${table} WHERE ${column} < ? ORDER BY ${column},rowid LIMIT ?
+    SELECT rowid FROM ${table} WHERE ${column} < ? ORDER BY ${column} LIMIT ?
   )`).run(cutoff,limit).changes;
 }
 // Do not build a multi-GB index on the startup path or when disk space is tight.
@@ -43,7 +44,8 @@ export function createRetentionMaintenance(tables,clock=Date.now) {
         let indexed=Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='analytics_event_time'").get());
         if(!indexed && now>=retryIndexAt) {
           retryIndexAt=now+RETRY;
-          indexed=ensureTimeIndex(db);
+          try { indexed=ensureTimeIndex(db); }
+          catch(error) { logger.warn(`Analytics time index deferred: ${error.message}`); }
         }
         if(!indexed) {
           const end=db.prepare("SELECT MAX(id) AS id FROM (SELECT id FROM analytics_event WHERE id>? ORDER BY id LIMIT 5000)").get(cursor).id;

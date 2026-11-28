@@ -51,8 +51,10 @@ async function appStart() {
 			try { initializeNodeBlocking(); }
 			catch (err) { logger.error(`Analytics blocking activation failed: ${err.message}`); }
 			if (process.env.NPM_ANALYTICS_ENABLED !== "false") {
-				try { upgradeExistingAnalyticsHostConfigs(); startAnalyticsWorker(); }
-				catch (err) { logger.warn(`Analytics activation failed: ${err.message}`); }
+				try { upgradeExistingAnalyticsHostConfigs(); }
+				catch (err) { logger.warn(`Analytics config activation failed: ${err.message}`); }
+				try { startAnalyticsWorker(); }
+				catch (err) { logger.warn(`Analytics worker startup failed: ${err.message}`); }
 			}
 			internalIpRanges.initTimer();
 			internalInstanceSync.initTimer();

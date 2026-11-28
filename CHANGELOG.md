@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 — Emergency analytics performance update
+
+- Isolate analytics reads and collection on a dedicated worker; bound report queues and caches.
+- Delay and batch retention, bound SQLite page-cache targets, and avoid redundant historical reports.
+- Preserve existing request history, configured retention, proxy rules and NPMX behavior.
+
+
 ## [1.6.15] - 2026-10-23
 
 ### Full October security bundle and reinstall maintenance action
