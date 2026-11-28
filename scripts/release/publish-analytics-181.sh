@@ -58,14 +58,14 @@ if ! verify_base "$BASE_CACHE"; then
   mv "$WORK/base/"* "$BASE_CACHE/"
 fi
 verify_base "$BASE_CACHE"
-python3 "$SOURCE/scripts/ci/docker-release-to-oci.py" "$BASE_CACHE" "$WORK/oci" "$BASE"
-BUILDER=npm-improved-release
-if ! docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
-  printf '[worker.oci]\n  max-parallelism = 2\n' > "$WORK/buildkitd.toml"
-  docker buildx create --name "$BUILDER" --driver docker-container --driver-opt memory=4g --driver-opt cpu-quota=200000 --buildkitd-config "$WORK/buildkitd.toml" >/dev/null
-fi
-docker buildx inspect "$BUILDER" | grep -Eiq 'Driver:[[:space:]]+docker-container'
+echo '=== Select and bootstrap isolated NPMi Buildx builder ==='
+source "$SOURCE/scripts/release/select-builder.sh"
+bash "$SOURCE/scripts/release/test-select-builder.sh"
+BUILDER="$(select_npmi_builder "$WORK")"
+echo "Selected builder: $BUILDER"
 docker buildx inspect "$BUILDER" --bootstrap
+echo '=== Prepare checksum-verified OCI base contexts ==='
+python3 "$SOURCE/scripts/ci/docker-release-to-oci.py" "$BASE_CACHE" "$WORK/oci" "$BASE"
 DATE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 # Both architectures and all channels must qualify before publication.
 for ARCH in amd64 arm64; do
