@@ -10,7 +10,7 @@ ARG BUILD_VERSION
 RUN node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
 RUN yarn locale-compile && yarn vitest run src/pages/Settings/Firewall.test.ts src/modules/instanceFirewallVisibility.test.ts src/hooks/useReleaseChannel.test.tsx src/modules/copyText.test.ts && yarn build
 
-FROM npmi_host_base AS qualified
+FROM --platform=$BUILDPLATFORM npmi_host_base AS qualified
 WORKDIR /app
 COPY backend/ /app/
 RUN set -eux; \

@@ -86,7 +86,7 @@ for ARCH in amd64 arm64; do
     [[ "$(docker image inspect --format '{{.Architecture}}' "$APP")" == "$ARCH" ]]
     [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$APP")" == "$PIN" ]]
     [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$APP")" == "$VERSION" ]]
-    docker run --rm --platform "linux/$ARCH" --entrypoint /bin/sh "$APP" -ec '
+    docker run --rm --network none --platform "linux/$ARCH" --entrypoint /bin/sh "$APP" -ec '
       cd /app
       test "$(node -p "process.versions.node")" = 24.22.1
       test "$(node -p "require(\"./package.json\").version")" = "$NPM_BUILD_VERSION"
