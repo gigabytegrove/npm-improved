@@ -6,8 +6,19 @@ REPO=gigabytegrove/npm-improved
 BASE=v1.8.0
 PIN="${1:?Exact release commit required}"
 [[ "$PIN" =~ ^[0-9a-f]{40}$ && $(id -u) == 0 && $(hostname -s) == dockeradm && $(uname -m) == x86_64 ]]
-SOURCE="$(cd "$(dirname "$0")/../.." && pwd)"
+TOOLS="$(cd "$(dirname "$0")/../.." && pwd)"
+SOURCE="${NPMI_RUNTIME_SOURCE:-$TOOLS}"
 [[ "$(git -C "$SOURCE" rev-parse HEAD)" == "$PIN" && -z "$(git -C "$SOURCE" status --porcelain)" ]]
+[[ -z "$(git -C "$TOOLS" status --porcelain)" ]]
+# A recovery publisher may use the prior runtime commit, but only release
+# tooling (not application source or dependencies) may differ.
+if [[ "$(git -C "$TOOLS" rev-parse HEAD)" != "$PIN" ]]; then
+  git -C "$TOOLS" cat-file -e "$PIN^{commit}"
+  git -C "$TOOLS" merge-base --is-ancestor "$PIN" HEAD
+  while IFS= read -r changed; do
+    case "$changed" in scripts/release/*|scripts/ci/docker-release-to-oci.py) ;; *) echo "Unexpected runtime source difference: $changed" >&2; exit 1;; esac
+  done < <(git -C "$TOOLS" diff --name-only "$PIN" HEAD)
+fi
 [[ "$(cat "$SOURCE/.version")" == 1.8.1 ]]
 for cmd in gh git docker python3 sha256sum gzip tar flock awk; do command -v "$cmd" >/dev/null; done
 docker info >/dev/null
@@ -18,18 +29,29 @@ ROOT="${NPMI_BUILD_ROOT:-/root/npm-improved-build}"
 mkdir -p "$ROOT/cache" "$ROOT/tmp"
 exec 9>"$ROOT/cache/.release.lock"
 flock -n 9
-WORK="$(mktemp -d "$ROOT/tmp/npmi-181.XXXXXXXX")"
+if [[ -n "${NPMI_RESUME_WORK:-}" ]]; then
+  WORK="$(realpath -e "$NPMI_RESUME_WORK")"
+  [[ "$WORK" == "$(realpath -e "$ROOT/tmp")"/npmi-181.* && -d "$WORK/dist" && -d "$WORK/oci" && -d "$WORK/logs" ]]
+  [[ ! -L "$WORK/dist" && ! -L "$WORK/oci" && ! -L "$WORK/logs" ]]
+  echo "Resuming retained work: $WORK"
+else
+  WORK="$(mktemp -d "$ROOT/tmp/npmi-181.XXXXXXXX")"
+fi
 mkdir -p "$WORK/dist" "$WORK/oci" "$WORK/logs"
 exec > >(tee -a "$WORK/logs/publisher.log") 2>&1
 trap 'echo "Publication stopped at line $LINENO. Work retained: $WORK" >&2' ERR
 echo "Release work: $WORK"
-[[ $(df -B1 --output=avail "$WORK" | tail -n1 | tr -d ' ') -ge $((24*1024*1024*1024)) ]] || { echo "Need at least 24 GiB free for three channels and both architectures"; exit 1; }
+FREE=$(df -B1 --output=avail "$WORK" | tail -n1 | tr -d ' ')
+RETAINED=$(du -sb "$WORK/dist" "$WORK/oci" | awk '{total+=$1} END {print total+0}')
+[[ "$FREE" =~ ^[0-9]+$ && "$RETAINED" =~ ^[0-9]+$ ]]
+# Existing archives and verified OCI layers count toward the workspace budget.
+(( FREE >= 4*1024*1024*1024 && FREE + RETAINED >= 24*1024*1024*1024 )) || { echo "Insufficient build workspace; retained work has not been removed"; exit 1; }
 TAGS=(v1.8.1 v1.8.1-beta.1 v1.8.1-rc.1)
 for TAG in "${TAGS[@]}"; do
   if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then echo "Existing release: $TAG"; exit 1; fi
   [[ -z "$(git -C "$SOURCE" ls-remote --tags origin "refs/tags/$TAG")" ]]
   for COMPONENT in npm-improved npm-improved-firewall; do
-    if docker image inspect "ghcr.io/gigabytegrove/$COMPONENT:$TAG" >/dev/null 2>&1; then echo "Existing local release image $COMPONENT:$TAG"; exit 1; fi
+    if docker image inspect "ghcr.io/gigabytegrove/$COMPONENT:$TAG" >/dev/null 2>&1 && [[ -z "${NPMI_RESUME_WORK:-}" ]]; then echo "Existing local release image $COMPONENT:$TAG"; exit 1; fi
     for ARCH in amd64 arm64; do
       if docker image inspect "ghcr.io/gigabytegrove/$COMPONENT:$TAG-$ARCH" >/dev/null 2>&1; then echo "Existing local architecture tag $COMPONENT:$TAG-$ARCH"; exit 1; fi
     done
@@ -59,52 +81,43 @@ if ! verify_base "$BASE_CACHE"; then
 fi
 verify_base "$BASE_CACHE"
 echo '=== Select and bootstrap isolated NPMi Buildx builder ==='
-source "$SOURCE/scripts/release/select-builder.sh"
-bash "$SOURCE/scripts/release/test-select-builder.sh"
+source "$TOOLS/scripts/release/select-builder.sh"
+bash "$TOOLS/scripts/release/test-select-builder.sh"
+source "$TOOLS/scripts/release/qualify-image.sh"
+bash "$TOOLS/scripts/release/test-qualify-image.sh"
 BUILDER="$(select_npmi_builder "$WORK")"
 echo "Selected builder: $BUILDER"
 docker buildx inspect "$BUILDER" --bootstrap
 echo '=== Prepare checksum-verified OCI base contexts ==='
-python3 "$SOURCE/scripts/ci/docker-release-to-oci.py" "$BASE_CACHE" "$WORK/oci" "$BASE"
-DATE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-# Both architectures and all channels must qualify before publication.
+python3 "$TOOLS/scripts/ci/docker-release-to-oci.py" "$BASE_CACHE" "$WORK/oci" "$BASE"
+# Validate execution BEFORE building or exporting any additional release images.
+# The Docker daemon's binfmt settings are not used for these checks.
 for ARCH in amd64 arm64; do
-  FWBASE="ghcr.io/gigabytegrove/npm-improved-firewall:npmi-181-$ARCH-${PIN:0:8}"
-  docker buildx build --builder "$BUILDER" --progress plain --platform "linux/$ARCH" -f "$SOURCE/docker/firewall/Dockerfile" -t "$FWBASE" --load "$SOURCE"
-  [[ "$(docker image inspect --format '{{.Architecture}}' "$FWBASE")" == "$ARCH" ]]
-  for TAG in "${TAGS[@]}"; do
-    VERSION="${TAG#v}"
-    APP="ghcr.io/gigabytegrove/npm-improved:$TAG"
-    FW="ghcr.io/gigabytegrove/npm-improved-firewall:$TAG"
-    echo "=== Build and qualify $TAG linux/$ARCH ==="
-    docker buildx build --builder "$BUILDER" --progress plain --pull=false \
-      --platform "linux/$ARCH" \
-      --build-context "npmi_host_base=oci-layout://$WORK/oci:amd64" \
-      --build-context "npmi_target_base=oci-layout://$WORK/oci:$ARCH" \
-      --build-arg "BUILD_VERSION=$VERSION" --build-arg "BUILD_COMMIT=$PIN" --build-arg "BUILD_DATE=$DATE" \
-      -f "$SOURCE/docker/Dockerfile.analytics-release" -t "$APP" --load "$SOURCE"
-    [[ "$(docker image inspect --format '{{.Architecture}}' "$APP")" == "$ARCH" ]]
-    [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$APP")" == "$PIN" ]]
-    [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$APP")" == "$VERSION" ]]
-    docker run --rm --network none --platform "linux/$ARCH" --entrypoint /bin/sh "$APP" -ec '
-      cd /app
-      test "$(node -p "process.versions.node")" = 24.22.1
-      test "$(node -p "require(\"./package.json\").version")" = "$NPM_BUILD_VERSION"
-      test -s frontend/index.html
-      test -s /usr/local/share/npmi-analytics-qualified
-      nginx -v 2>&1 | grep -F "nginx/1.31.8"
-      getcap /usr/local/bin/npm-improved-control-plane | grep -F cap_net_bind_service
-      node --test test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js
-    '
-    docker tag "$FWBASE" "$FW"
-    ARCHIVE="$WORK/dist/npm-improved-$TAG-linux-$ARCH.tar.gz"
-    docker save "$APP" "$FW" | gzip -1 > "$ARCHIVE"
-    gzip -t "$ARCHIVE"
-    python3 - "$ARCHIVE" "$APP" "$FW" "$ARCH" "$PIN" "$VERSION" <<'PY'
+  if ! npmi_qualify_oci "$BUILDER" "$ARCH" "$WORK/oci" preflight "$WORK"; then
+    echo "Cannot execute linux/$ARCH inside BuildKit; stopped before additional release builds." >&2
+    docker buildx inspect "$BUILDER" >&2 || true
+    exit 1
+  fi
+done
+DATE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+APP_REPO=ghcr.io/gigabytegrove/npm-improved
+FW_REPO=ghcr.io/gigabytegrove/npm-improved-firewall
+validate_app() {
+  local app="$1" arch="$2" version="$3"
+  [[ "$(docker image inspect --format '{{.Architecture}}' "$app")" == "$arch" &&
+     "$(docker image inspect --format '{{.Os}}' "$app")" == linux &&
+     "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$app")" == "$PIN" &&
+     "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$app")" == "$version" ]]
+}
+verify_archive() {
+  local archive="$1" tag="$2" arch="$3"
+  gzip -t "$archive" || return 1
+  python3 - "$archive" "$APP_REPO:$tag" "$FW_REPO:$tag" "$arch" "$PIN" "${tag#v}" <<'PY'
 import json, sys, tarfile
 file, app, fw, arch, revision, version = sys.argv[1:]
 with tarfile.open(file, "r:gz") as tar:
     manifest = json.load(tar.extractfile("manifest.json"))
+    assert len(manifest) == 2, "Expected exactly two image records"
     for tag in (app, fw):
         matches = [m for m in manifest if tag in m.get("RepoTags", [])]
         assert len(matches) == 1, tag
@@ -114,10 +127,99 @@ with tarfile.open(file, "r:gz") as tar:
             labels = cfg["config"]["Labels"]
             assert labels["org.opencontainers.image.version"] == version
             assert labels["org.opencontainers.image.revision"] == revision
+            assert f"NPM_BUILD_VERSION={version}" in cfg["config"]["Env"]
 PY
-    docker image rm "$APP" "$FW"
+}
+ensure_firewall() {
+  local arch="$1" base="$FW_REPO:npmi-181-$1-${PIN:0:8}"
+  if ! docker image inspect "$base" >/dev/null 2>&1; then
+    docker buildx build --builder "$BUILDER" --progress plain --platform "linux/$arch" \
+      -f "$SOURCE/docker/firewall/Dockerfile" -t "$base" --load "$SOURCE"
+  fi
+  [[ "$(docker image inspect --format '{{.Architecture}}' "$base")" == "$arch" &&
+     "$(docker image inspect --format '{{.Os}}' "$base")" == linux ]]
+}
+package_local() {
+  local tag="$1" arch="$2" app="$APP_REPO:$1" fw="$FW_REPO:$1" base="$FW_REPO:npmi-181-$2-${PIN:0:8}"
+  local archive="$WORK/dist/npm-improved-$tag-linux-$arch.tar.gz"
+  validate_app "$app" "$arch" "${tag#v}" || { echo "Unexpected local app image $app; not modified" >&2; return 1; }
+  if [[ -e "$archive" ]]; then
+    verify_archive "$archive" "$tag" "$arch" || { echo "Invalid retained archive: $archive" >&2; return 1; }
+  else
+    ensure_firewall "$arch"
+    if docker image inspect "$fw" >/dev/null 2>&1; then
+      [[ "$(docker image inspect --format '{{.Id}}' "$fw")" == "$(docker image inspect --format '{{.Id}}' "$base")" ]] || { echo "Unexpected existing firewall tag $fw" >&2; return 1; }
+    else
+      docker tag "$base" "$fw"
+    fi
+    docker save "$app" "$fw" | gzip -1 > "$archive.partial"
+    verify_archive "$archive.partial" "$tag" "$arch"
+    mv "$archive.partial" "$archive"
+  fi
+  echo "Retained verified image archive: $archive"
+  # Only remove the exact temporary local application tag after it is packaged.
+  # No --force; Docker protects containers using the image.
+  if docker image inspect "$fw" >/dev/null 2>&1; then
+    [[ "$(docker image inspect --format '{{.Architecture}}' "$fw")" == "$arch" ]] || return 1
+    if docker image inspect "$base" >/dev/null 2>&1; then
+      [[ "$(docker image inspect --format '{{.Id}}' "$fw")" == "$(docker image inspect --format '{{.Id}}' "$base")" ]] || return 1
+    else
+      echo "Cannot establish origin of local firewall $fw; not removing it" >&2; return 1
+    fi
+    docker image rm "$fw"
+  fi
+  docker image rm "$app"
+}
+# Preserve a successfully built image stranded by the earlier docker run failure,
+# before another architecture could overwrite its local tag.
+for TAG in "${TAGS[@]}"; do
+  if docker image inspect "$APP_REPO:$TAG" >/dev/null 2>&1; then
+    ARCH=$(docker image inspect --format '{{.Architecture}}' "$APP_REPO:$TAG")
+    case "$ARCH" in amd64|arm64) ;; *) echo "Unexpected architecture: $ARCH" >&2; exit 1;; esac
+    echo "Recovering existing local $TAG linux/$ARCH"
+    package_local "$TAG" "$ARCH"
+  fi
+done
+# No public release or registry image is changed before all six archives qualify.
+for ARCH in amd64 arm64; do
+  for TAG in "${TAGS[@]}"; do
+    VERSION="${TAG#v}"
+    APP="$APP_REPO:$TAG"
+    ARCHIVE="$WORK/dist/npm-improved-$TAG-linux-$ARCH.tar.gz"
+    if [[ -e "$ARCHIVE" ]]; then
+      echo "=== Reusing retained $TAG linux/$ARCH ==="
+      verify_archive "$ARCHIVE" "$TAG" "$ARCH"
+    else
+      ensure_firewall "$ARCH"
+      echo "=== Build $TAG linux/$ARCH ==="
+      docker buildx build --builder "$BUILDER" --progress plain --pull=false \
+        --platform "linux/$ARCH" \
+        --build-context "npmi_host_base=oci-layout://$WORK/oci:amd64" \
+        --build-context "npmi_target_base=oci-layout://$WORK/oci:$ARCH" \
+        --build-arg "BUILD_VERSION=$VERSION" --build-arg "BUILD_COMMIT=$PIN" --build-arg "BUILD_DATE=$DATE" \
+        -f "$SOURCE/docker/Dockerfile.analytics-release" -t "$APP" --load "$SOURCE"
+      package_local "$TAG" "$ARCH"
+    fi
+    # Qualify the exact saved application image, not a rebuilt approximation.
+    (
+      set -Eeuo pipefail
+      CANDIDATE=$(mktemp -d "$WORK/candidate.XXXXXXXX")
+      trap 'rm -rf -- "$CANDIDATE"' EXIT
+      python3 - "$TOOLS/scripts/ci/docker-release-to-oci.py" "$WORK/dist" "$CANDIDATE" "$TAG" "$ARCH" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+script, assets, output, tag, arch = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("oci_converter", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.convert(Path(assets), Path(output), tag, (arch,))
+PY
+      npmi_qualify_oci "$BUILDER" "$ARCH" "$CANDIDATE" release "$WORK" "$VERSION"
+    )
+    echo "PASS: $TAG linux/$ARCH runtime regression suite"
   done
-  docker image rm "$FWBASE"
+  FWBASE="$FW_REPO:npmi-181-$ARCH-${PIN:0:8}"
+  if docker image inspect "$FWBASE" >/dev/null 2>&1; then docker image rm "$FWBASE"; fi
 done
 for TAG in "${TAGS[@]}"; do
   VERSION="${TAG#v}"

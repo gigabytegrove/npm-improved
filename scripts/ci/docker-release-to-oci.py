@@ -101,12 +101,14 @@ def store(blobs, stream, size, compress=False, expected_diff_id=None):
     return {"digest": "sha256:" + written_digest.hexdigest(), "size": written}
 
 
-def convert(assets, output, tag):
+def convert(assets, output, tag, arches=("amd64", "arm64")):
     blobs = output / "blobs" / "sha256"
     blobs.mkdir(parents=True, exist_ok=True)
     expected_tag = f"ghcr.io/gigabytegrove/npm-improved:{tag}"
     index = {"schemaVersion": 2, "manifests": []}
-    for arch in ("amd64", "arm64"):
+    for arch in arches:
+        if arch not in ("amd64", "arm64"):
+            raise ValueError(f"Unsupported architecture: {arch}")
         source = assets / f"npm-improved-{tag}-linux-{arch}.tar.gz"
 
         # Discover layer paths before streaming contents. Docker archives may
