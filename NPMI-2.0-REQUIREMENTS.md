@@ -281,18 +281,56 @@ Review the source and build output for Go templates and Tailwind CSS; inspect re
 
 ### Q-005 — Client-side interactivity
 
-Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+Date: 2026-11-29
+Status: APPROVED for the efficiency and long-term project-benefit objective; OPEN for the specific implementation technology.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
 
 Within the approved Go HTML template and Tailwind CSS hybrid UI, what client-side approach should implement interactive forms, modals, tables, live status updates and dashboards?
 
-- A — First-party vanilla JavaScript using browser APIs and the Go API; no general-purpose frontend interaction framework. Specialized libraries are separate decisions.
+- A — First-party vanilla JavaScript using browser APIs and the Go API.
 - B — Vanilla JavaScript with Alpine.js for declarative local component state and interactions.
-- C — HTMX for server-rendered HTML fragment updates, with first-party JavaScript for browser interactions that need it.
-- D — HTMX and Alpine.js together: HTMX for server interactions and Alpine.js for local state, with first-party JavaScript where necessary.
+- C — HTMX for server-rendered HTML fragment updates, with first-party JavaScript for other browser interactions.
+- D — HTMX and Alpine.js together, with first-party JavaScript where necessary.
 - E — Another approach or explicitly specified combination.
 
-Technical insight (advice only): all options preserve the approved hybrid architecture, Go HTML templates and Tailwind CSS. Vanilla JavaScript minimizes general-purpose dependencies but requires first-party interaction code. Alpine.js can simplify local state, HTMX can simplify server-rendered partial updates, and using both increases the dependency surface while dividing responsibilities. Charting, streaming protocols, dependency versions, packaging and production asset delivery are separate decisions. No option is approved by this advice.
+Advice presented (not approved): HTMX and Alpine.js can complement each other; vanilla JavaScript offers fewer dependencies and maximum control but requires more first-party interaction code.
 
-Acceptance criteria: pending explicit owner selection and restrictions.
+#### Owner's verbatim answer
+
+> Q-005 — My decision: Another approach or combination
+> Additional binding requirements: Whatever is most efficient, and provides the most benefit to the project, and future development.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| FND-016 | The client-side implementation MUST prioritize efficiency and long-term benefit to NPMi and its future development when selecting the interactive UI technology. | Document a comparative decision record covering runtime and development costs, maintainability, resource consumption, and compatibility with the previously approved architecture; demonstrate the selected approach meets the later approved qualification criteria. |
+| FND-017 | The client-side implementation MUST remain consistent with the previously approved hybrid Go HTML templates and Tailwind CSS architecture, independent Go administrative service, single-container deployment and first-party application requirements. | Architecture and dependency review, interactive workflow tests, independent admin fault-injection tests and deployment inspection. |
+
+#### Scope and unresolved details
+
+- The owner explicitly approved the efficiency and future-development objective but did not name or explicitly approve a specific framework or library. Under GOV-001, this answer is not authorization for the assistant to select one unilaterally.
+- Efficiency is an objective, not a claim that a particular library has already been benchmarked. The weighting of development time, maintenance burden, browser resource consumption, network overhead and server cost, and numerical performance limits are OPEN.
+- No general-purpose JavaScript library, charting library, build tool, dependency version or live-update protocol is selected by this answer.
+- Compare candidates using representative NPMi workflows, such as host editing, searchable/paginated tables, modals, live health and analytics updates, error handling and keyboard accessibility. These are proposed evaluation scenarios; precise workload, thresholds and implementation permission remain OPEN.
+- Do not add dependencies solely for convenience, or rule them out solely to minimize dependency count, without documenting their actual project benefit and obtaining the required approval.
+
+### Q-005A — Client-side technology confirmation
+
+Status: OPEN. No option is preselected or approved.
+
+Proposed approach (assistant advice only): HTMX for Go-rendered partial updates and first-party vanilla JavaScript for local interactions; do not include Alpine.js as a baseline dependency. Consider a targeted library later only if a concrete need and benefit are established and the owner explicitly approves it. This is a reasoned proposal, not a measured performance result.
+
+Options:
+- A — Approve HTMX plus first-party vanilla JavaScript as the baseline, with additional libraries subject to explicit approval.
+- B — Approve HTMX plus Alpine.js plus first-party vanilla JavaScript as the baseline.
+- C — Approve first-party vanilla JavaScript only as the baseline; any added interaction library requires explicit approval.
+- D — Defer the technology decision until comparative evaluation criteria are agreed and the alternatives are evaluated, then request explicit owner approval of the resulting proposal.
+- E — Another explicitly specified approach.
+
+All alternatives remain subject to the approved architecture and efficiency requirements. A decision to defer leaves the technology OPEN; it does not grant the assistant authority to select a library or begin product implementation.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
