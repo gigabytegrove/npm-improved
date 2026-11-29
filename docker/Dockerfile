@@ -118,6 +118,8 @@ RUN --mount=type=bind,source=docker/scripts/install-s6,target=/tmp/install-s6,re
 
 COPY --from=patched-node /usr/local/bin/node /usr/local/bin/node
 COPY --from=patched-node /opt/yarn-v1.22.22 /opt/yarn-v1.22.22
+COPY --from=patched-node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=patched-node /usr/local/include/node /usr/local/include/node
 COPY --from=patched-controlplane /out/npm-improved-control-plane /usr/local/bin/npm-improved-control-plane
 COPY --from=firewall-builder /out/npm-firewall-agent /usr/local/bin/npm-firewall-agent
 COPY --from=updater-builder /out/npm-improved-updater /usr/local/bin/npm-improved-updater
@@ -131,6 +133,8 @@ COPY frontend/public/images/npm-improved-logo.webp /app/assets/npm-improved-logo
 RUN set -eux; \
     ln -sf /opt/yarn-v1.22.22/bin/yarn /usr/local/bin/yarn; \
     ln -sf /opt/yarn-v1.22.22/bin/yarnpkg /usr/local/bin/yarnpkg; \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx; \
     test "$(node -p 'process.versions.node')" = 24.22.1; \
     test "$(yarn --version)" = 1.22.22; \
     mkdir -p /etc/nginx/modules; \
@@ -146,7 +150,7 @@ RUN set -eux; \
     chmod 0644 /etc/logrotate.d/nginx-proxy-manager; \
     rm -f /etc/nginx/conf.d/dev.conf /etc/nginx/conf.d/production.conf \
       /etc/s6-overlay/s6-rc.d/user/contents.d/frontend; \
-    yarn install --frozen-lockfile; \
+    npm_config_nodedir=/usr/local yarn install --frozen-lockfile; \
     node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'; \
     node --input-type=module -e 'import fs from "node:fs"; import { builtinDefaultSiteTemplate } from "./lib/default-site-template.js"; fs.writeFileSync("/var/www/html/index.html", builtinDefaultSiteTemplate({ includeNode: false }), { mode: 0o644 });'; \
     node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/instance-security-policy.test.js test/default-site-template.test.js test/release-versions.test.js test/update-channels.test.js; \

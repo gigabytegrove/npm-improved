@@ -46,13 +46,8 @@ check_source_clean "$TOOLS"
 [[ $(id -u) == 0 && $(hostname -s) == dockeradm && $(uname -m) == x86_64 ]]
 [[ $(cat "$SOURCE/.version") == "${TAG#v}" ]]
 check_source_clean "$SOURCE"
-for cmd in gh git docker python3 sha256sum gzip flock awk; do command -v "$cmd" >/dev/null; done
+for cmd in git docker python3 sha256sum gzip flock awk; do command -v "$cmd" >/dev/null; done
 docker info >/dev/null
-gh auth status -h github.com >/dev/null
-[[ $(gh api "repos/$REPO/releases/latest" --jq .tag_name) == v1.8.2 ]]
-if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-  echo "$TAG already exists. Refusing to overwrite a release." >&2; exit 1
-fi
 ROOT="${NPMI_BUILD_ROOT:-/root/npm-improved-build}"
 mkdir -p "$ROOT/cache" "$ROOT/tmp"
 exec 9>"$ROOT/cache/.release.lock"
@@ -85,7 +80,7 @@ bash "$TOOLS/scripts/release/test-qualify-image.sh"
 # candidate; this only inventories its dependencies, not its filesystem.
 # No prior NPMi image is used as a build base.
 if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
-  REFERENCE="${NPMI_CERTBOT_REFERENCE:-ghcr.io/gigabytegrove/npm-improved:v1.8.3-amd64}"
+  REFERENCE="${NPMI_CERTBOT_REFERENCE:-sha256:73514c2ec3a499ecf9e375c2dcb321572387ddfae89283b912ea632a773a6409}"
   [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$REFERENCE")" == 915eef48164d5eb8c581456c8abf646f39719dac ]]
   mkdir -p "$WORK/certbot"
   docker run --rm --network none --entrypoint /opt/certbot/bin/python "$REFERENCE" \

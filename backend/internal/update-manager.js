@@ -257,7 +257,7 @@ const launchHandoff = async ({ action, targetImage, sourceVersion, targetVersion
 		throw new errs.ValidationError(caps.reason || "The embedded updater is unavailable.");
 	}
 	if (fs.existsSync(EMBEDDED_REQUEST_FILE)) {
-		throw new errs.ValidationError("A native host update request is already queued.");
+		throw new errs.ValidationError("An embedded update request is already queued.");
 	}
 	const request = {
 		project_dir: caps.host_project_dir,
@@ -305,7 +305,7 @@ const startReleaseOperation = async (access, release, password, { reinstall = fa
 	}
 	const caps = capabilities();
 	if (channel !== "stable" && !caps.host_updater_prerelease_support) {
-		throw new errs.ValidationError("This node must first enable prerelease updates through the verified host updater installation.");
+		throw new errs.ValidationError("The embedded updater is not ready to install prerelease updates.");
 	}
 
 	if (reinstall && release.current !== release.latest && !release.update_available) {
@@ -460,6 +460,8 @@ const rollback = async (access, password) => {
 	await verifyCurrentPassword(access, password);
 	assertIdle();
 	await verifyOperationalSafety(access);
+	const caps = capabilities();
+	if (!caps.enabled) throw new errs.ValidationError(caps.reason || "The embedded updater is unavailable.");
 
 	const status = getStatus();
 	const initiatedBy = access.token.getUserId(0);
@@ -485,24 +487,32 @@ const rollback = async (access, password) => {
 		initiated_by: initiatedBy,
 	});
 
-	const hostService = await launchHandoff({
-		action: "rollback",
-		targetImage,
-		sourceVersion,
-		targetVersion,
-		initiatedBy,
-	});
-	await internalAuditLog.add(access, {
-		action: "rollback_started",
-		object_type: "system",
-		meta: {
-			source_version: sourceVersion,
-			target_version: targetVersion,
-			target_image: targetImage,
-			handoff_source: hostService.handoff_source,
-		},
-	});
-	return { ...getStatus(), host_service: hostService };
+	try {
+		const hostService = await launchHandoff({
+			action: "rollback",
+			targetImage,
+			sourceVersion,
+			targetVersion,
+			initiatedBy,
+		});
+		await internalAuditLog.add(access, {
+			action: "rollback_started",
+			object_type: "system",
+			meta: {
+				source_version: sourceVersion,
+				target_version: targetVersion,
+				target_image: targetImage,
+				handoff_source: hostService.handoff_source,
+			},
+		});
+		return { ...getStatus(), host_service: hostService };
+	} catch (err) {
+		if (!fs.existsSync(EMBEDDED_REQUEST_FILE)) {
+			writeJsonFile(STATUS_FILE, { ...getStatus(), state: "failed", completed_at: now(),
+				message: "The embedded operation could not be started.", error: err.message || String(err) });
+		}
+		throw err;
+	}
 };
 
 const restart = async (access, password) => {
@@ -510,6 +520,8 @@ const restart = async (access, password) => {
 	await verifyCurrentPassword(access, password);
 	assertIdle();
 	await verifyOperationalSafety(access);
+	const caps = capabilities();
+	if (!caps.enabled) throw new errs.ValidationError(caps.reason || "The embedded updater is unavailable.");
 
 	const sourceVersion = process.env.NPM_BUILD_VERSION || "unknown";
 	const initiatedBy = access.token.getUserId(0);
@@ -526,19 +538,27 @@ const restart = async (access, password) => {
 		initiated_by: initiatedBy,
 	});
 
-	const hostService = await launchHandoff({
-		action: "restart",
-		targetImage: "",
-		sourceVersion,
-		targetVersion: sourceVersion,
-		initiatedBy,
-	});
-	await internalAuditLog.add(access, {
-		action: "restart_started",
-		object_type: "system",
-		meta: { version: sourceVersion, handoff_source: hostService.handoff_source },
-	});
-	return { ...getStatus(), host_service: hostService };
+	try {
+		const hostService = await launchHandoff({
+			action: "restart",
+			targetImage: "",
+			sourceVersion,
+			targetVersion: sourceVersion,
+			initiatedBy,
+		});
+		await internalAuditLog.add(access, {
+			action: "restart_started",
+			object_type: "system",
+			meta: { version: sourceVersion, handoff_source: hostService.handoff_source },
+		});
+		return { ...getStatus(), host_service: hostService };
+	} catch (err) {
+		if (!fs.existsSync(EMBEDDED_REQUEST_FILE)) {
+			writeJsonFile(STATUS_FILE, { ...getStatus(), state: "failed", completed_at: now(),
+				message: "The embedded operation could not be started.", error: err.message || String(err) });
+		}
+		throw err;
+	}
 };
 
 const reconcileAudit = async () => {

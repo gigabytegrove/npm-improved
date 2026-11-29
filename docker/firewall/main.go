@@ -24,6 +24,7 @@ const (
 )
 
 var lastAppliedHash string
+var lastLiveHash string
 
 type portRule struct {
   Port int
@@ -113,38 +114,60 @@ func desiredScript(p policy) string {
   return strings.Join(lines, "\n") + "\n"
 }
 
-func ensureTable() error {
-  if err := runNft("", "list", "table", "inet", tableName); err != nil {
-    if err := runNft("", "add", "table", "inet", tableName); err != nil { return err }
+// Inspect only the table owned by NPMi. A failed query is never treated as
+// absence: doing so could hide a lost NET_ADMIN capability.
+func tablePresent() (bool, error) {
+  output, err := exec.Command("nft", "-j", "list", "tables").Output()
+  if err != nil { return false, fmt.Errorf("unable to inspect firewall tables: %w", err) }
+  var doc struct { Nftables []struct { Table *struct { Family string; Name string } } }
+  if err := json.Unmarshal(output, &doc); err != nil { return false, err }
+  if doc.Nftables == nil { return false, errors.New("invalid nftables response") }
+  for _, item := range doc.Nftables {
+    if item.Table != nil && item.Table.Family == "inet" && item.Table.Name == tableName { return true, nil }
   }
-  if err := runNft("", "list", "chain", "inet", tableName, "incoming"); err != nil {
-    return runNft("", "add", "chain", "inet", tableName, "incoming",
-      "{ type filter hook input priority 0; policy accept; }")
-  }
-  return nil
+  return false, nil
+}
+
+// Replace the owned table atomically, including the base-chain hook and
+// policy. Never flush or delete any unrelated host table.
+func replacementScript(p policy, exists bool) string {
+  prefix := ""
+  if exists { prefix = "delete table inet " + tableName + "\n" }
+  return prefix + "add table inet " + tableName + "\n" +
+    "add chain inet " + tableName + " incoming { type filter hook input priority 0; policy accept; }\n" +
+    desiredScript(p)
 }
 
 func applyPolicy(p policy) error {
-  if err := ensureTable(); err != nil { return err }
-  script := desiredScript(p)
+  exists, err := tablePresent()
+  if err != nil { return err }
+  script := replacementScript(p, exists)
   if err := runNft(script, "-c", "-f", "-"); err != nil { return err }
   return runNft(script, "-f", "-")
 }
 
 func releasePolicy() error {
-  // Distinguish an absent table from a failed kernel query. A permission
-  // error must never be reported as successful removal.
-  output, err := exec.Command("nft", "-j", "list", "tables").Output()
-  if err != nil { return fmt.Errorf("unable to inspect firewall tables: %w", err) }
-  var doc struct { Nftables []struct { Table *struct { Family string; Name string } } }
-  if err := json.Unmarshal(output, &doc); err != nil { return err }
-  for _, item := range doc.Nftables {
-    if item.Table != nil && item.Table.Family == "inet" && item.Table.Name == tableName {
-      if err := runNft("", "delete", "table", "inet", tableName); err != nil { return err }
-      return runNft("", "list", "tables")
-    }
-  }
+  exists, err := tablePresent()
+  if err != nil { return err }
+  if !exists { return nil }
+  if err := runNft("", "delete", "table", "inet", tableName); err != nil { return err }
+  exists, err = tablePresent()
+  if err != nil { return err }
+  if exists { return errors.New("firewall table remains after removal") }
   return nil
+}
+
+// Stateless kernel output excludes packet/byte counters, so ordinary traffic
+// does not cause repeated rule replacements. The hash covers the entire owned
+// table, including base-chain flags, hook, and rule ordering.
+func liveFingerprint() (string, error) {
+  output, err := exec.Command("nft", "-j", "-s", "list", "table", "inet", tableName).Output()
+  if err != nil { return "", fmt.Errorf("unable to verify firewall rules: %w", err) }
+  var doc struct { Nftables []json.RawMessage }
+  if err := json.Unmarshal(output, &doc); err != nil { return "", err }
+  if len(doc.Nftables) < 3 { return "", errors.New("firewall table has no verified chain or rules") }
+  hash := sha256.Sum256(output)
+  return hex.EncodeToString(hash[:]), nil
 }
 
 func parseDroppedPackets(data []byte) (uint64, uint64) {
@@ -193,6 +216,11 @@ func writeStatus(state, hash string, err error) {
   if err != nil { status["error"] = err.Error() }
   if state == "active" {
     rules, inspectionError := liveRuleset()
+    if inspectionError == nil {
+      observed, err := liveFingerprint()
+      if err != nil { inspectionError = err
+      } else if observed != lastLiveHash { inspectionError = errors.New("live firewall policy changed during verification") }
+    }
     if inspectionError != nil {
       // Never claim verified enforcement if the live table cannot be read.
       status["state"] = "needs_attention"
@@ -252,13 +280,16 @@ func reconcile() {
   }
   if p.Mode == "unmanaged" || p.State == "deferred" {
     if err := releasePolicy(); err != nil { writeStatus("needs_attention", "", err); return }
-    lastAppliedHash = ""
+    lastAppliedHash, lastLiveHash = "", ""
     writeStatus("deferred", hash, nil)
     return
   }
-  if lastAppliedHash != hash || runNft("", "list", "chain", "inet", tableName, "incoming") != nil {
+  observed, observeErr := liveFingerprint()
+  if lastAppliedHash != hash || observeErr != nil || observed != lastLiveHash {
     if err := applyPolicy(p); err != nil { writeStatus("needs_attention", "", err); return }
-    lastAppliedHash = hash
+    observed, observeErr = liveFingerprint()
+    if observeErr != nil { writeStatus("needs_attention", "", observeErr); return }
+    lastAppliedHash, lastLiveHash = hash, observed
   }
   writeStatus("active", hash, nil)
 }

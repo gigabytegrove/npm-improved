@@ -272,10 +272,12 @@ func snapshotOwner(tx transaction)error{
 	return nil
 }
 func syncTree(ctx context.Context,source,destination string,restore bool)error{
-	args:=[]string{"-aHAX","--numeric-ids","--one-file-system","--delete","--checksum"}
-	// Preserve access logs emitted while the candidate was serving requests.
-	// They are not part of database or Nginx configuration rollback.
-	if restore && destination=="/data/"{args=append(args,"--exclude=/logs/")}
+	args:=[]string{"-aHAX","--numeric-ids","--one-file-system","--delete"}
+	// The snapshot destination is new. Only restore needs content checksums.
+	if restore{args=append(args,"--checksum")}
+	// Access logs are intentionally retained across rollback; never duplicate
+	// a potentially large log tree into a recovery snapshot.
+	if source=="/data/"||destination=="/data/"{args=append(args,"--exclude=/logs/")}
 	return runCommand(ctx,"rsync",append(args,"--",source,destination)...)
 }
 func(o *runtimeOps) Snapshot(ctx context.Context,tx transaction)error{

@@ -79,3 +79,18 @@ func TestLiveRulesetRejectsMissingKernelOutput(t *testing.T) {
   t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
   if _, err := liveRuleset(); err == nil { t.Fatal("empty nftables observation was accepted") }
 }
+
+func TestOwnedTableReplacementIncludesHookAndDoesNotTouchOtherTables(t *testing.T) {
+  p := policy{SchemaVersion: 1, Mode: "static", State: "active", ManagementPort: 81,
+    ManagementNetworks: []string{"192.168.1.0/24"}}
+  for _, exists := range []bool{false, true} {
+    script := replacementScript(p, exists)
+    if strings.Contains(script, "delete table inet npmi_instance\n") != exists {
+      t.Fatal("unexpected existing-table handling")
+    }
+    for _, want := range []string{"add table inet npmi_instance", "type filter hook input priority 0; policy accept;", "tcp dport 81 counter drop"} {
+      if !strings.Contains(script, want) { t.Fatalf("missing %s", want) }
+    }
+    if strings.Contains(script, "flush ruleset") { t.Fatal("must not change unrelated tables") }
+  }
+}
