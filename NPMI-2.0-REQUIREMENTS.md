@@ -235,18 +235,64 @@ Inspect release manifests and actual runtime binaries to establish the NGINX Ope
 
 ### Q-004 — Admin UI implementation architecture
 
-Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option D with additional binding requirements.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
 
 How should the independent Go administration service implement and deliver the browser UI?
 
-- A — Go-served HTML templates with CSS and first-party JavaScript for interactive controls; primarily server-rendered pages.
-- B — First-party HTML/CSS/JavaScript frontend with client-side rendering and navigation, using the Go API; no frontend application framework.
-- C — Framework-based frontend (for example React, Vue or Svelte) compiled to static assets served independently by Go; framework and build tooling subject to separate approval.
-- D — Hybrid: Go-rendered pages with selectively enhanced client-side components; rendering and framework boundaries to be explicitly specified.
-- E — Another approach or explicitly defined combination.
+- A — Go HTML templates: server-rendered pages with CSS and first-party JavaScript for interactive controls.
+- B — Vanilla HTML, CSS and JavaScript: client-rendered application communicating with the Go API; no frontend application framework.
+- C — Frontend framework: React, Vue, Svelte or another explicitly approved framework compiled into static assets served by Go.
+- D — Hybrid architecture: Go-rendered pages with selectively enhanced client-side components.
+- E — Another approach or combination.
 
-Technical insight (advice only): All these approaches can be served directly by Go without NGINX or Apache, and none inherently requires a separate production frontend container. Build-time tooling is distinct from production runtime dependencies. Server-rendered pages can reduce JavaScript and build complexity; a client-side application can simplify richer interactive workflows but introduces browser state and navigation considerations. Frameworks can provide reusable components at the cost of additional dependencies. Exact frontend technology, dependency restrictions, asset packaging and UI design decisions are not approved by this insight.
+Advice presented (not a separate approval): Go templates with selectively enhanced JavaScript components can support interactive administration without the overhead of a large frontend framework. All options can be delivered directly by Go without NGINX, Apache or an additional frontend container.
 
-Acceptance criteria: pending explicit owner selection and additional requirements; all options must honor FND-006–008 and the existing branding constraints.
+#### Owner's verbatim answer
+
+> Q-004 — My decision: Hybrid architecture
+> Additional binding requirements: Hybrid approach. Go HTML templates with a tailwind css.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| FND-012 | The Admin UI MUST use a hybrid architecture: Go-rendered HTML pages with selectively enhanced client-side components for interactive workflows. | Architecture and source review demonstrate server-rendered page templates and client-side enhancement; runtime browser tests demonstrate both rendering and interactive functionality. |
+| FND-013 | Go HTML templates MUST be used to render the administrative page structure. The UI MUST NOT be replaced wholesale by a client-rendered single-page application without explicit owner approval. | Inspect template source and actual HTTP responses for rendered administrative pages; inspect browser navigation and component boundaries. |
+| FND-014 | Tailwind CSS MUST be used for the Admin UI styling implementation. Styling MUST follow the previously approved NPMi visual identity rather than substituting Tailwind defaults for that design. | Inspect Tailwind build/configuration and generated styles; compare implemented pages to the approved identity and subsequently approved page designs. |
+| FND-015 | The hybrid UI and its essential resources MUST be delivered by the independent Go administration service and remain usable during NGINX failure, as already required by FND-006–008. The UI architecture MUST NOT introduce a required separate frontend container, Apache or NGINX dependency. | Deploy the single application container, verify direct administrative access and repeat the proxy-failure test matrix, including templates, CSS, essential client assets, login and API interactions. |
+
+#### Scope, restrictions and operational implications
+
+- Option D is approved with Go HTML templates and Tailwind CSS. A wholly client-rendered UI or replacement styling system is not authorized.
+- The approved hybrid approach allows client-side interactivity but does not select vanilla JavaScript, a JavaScript library, a component framework, TypeScript, an asset bundler or any particular rendering/navigation protocol. The next decision addresses that boundary.
+- Tailwind CSS version, build CLI, build-time runtime dependencies, packaging, source layout, design token implementation, and whether external browser asset requests are allowed remain OPEN. No CDN or Node.js runtime requirement is approved by choosing Tailwind CSS.
+- The existing first-party application codebase, independent Go admin service, single-container constraint and approved branding remain binding. Using an approved styling dependency is not authorization to inherit the old application or UI.
+- Exact page structure, navigation behavior, responsiveness, accessibility, interactive tables, forms, modals, dashboards and error states will be specified in subsequent UI/UX decisions. Do not infer their details from the technology selection.
+- Specific client-side failure and recovery behavior remains OPEN; the prior independent admin service and truthful failure-reporting requirements continue to apply.
+
+#### Required verification
+
+Review the source and build output for Go templates and Tailwind CSS; inspect rendered HTML, verify styling against approved design assets, and exercise representative client-enhanced forms and dynamic components. Repeat administration access and asset delivery checks during a deliberately induced NGINX outage. Confirm the deployment does not require an additional frontend service. Later qualification must cover the approved page designs, supported browser widths, keyboard accessibility and interaction failure states. No code implementation or runtime testing is claimed.
+
+### Q-005 — Client-side interactivity
+
+Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+
+Within the approved Go HTML template and Tailwind CSS hybrid UI, what client-side approach should implement interactive forms, modals, tables, live status updates and dashboards?
+
+- A — First-party vanilla JavaScript using browser APIs and the Go API; no general-purpose frontend interaction framework. Specialized libraries are separate decisions.
+- B — Vanilla JavaScript with Alpine.js for declarative local component state and interactions.
+- C — HTMX for server-rendered HTML fragment updates, with first-party JavaScript for browser interactions that need it.
+- D — HTMX and Alpine.js together: HTMX for server interactions and Alpine.js for local state, with first-party JavaScript where necessary.
+- E — Another approach or explicitly specified combination.
+
+Technical insight (advice only): all options preserve the approved hybrid architecture, Go HTML templates and Tailwind CSS. Vanilla JavaScript minimizes general-purpose dependencies but requires first-party interaction code. Alpine.js can simplify local state, HTMX can simplify server-rendered partial updates, and using both increases the dependency surface while dividing responsibilities. Charting, streaming protocols, dependency versions, packaging and production asset delivery are separate decisions. No option is approved by this advice.
+
+Acceptance criteria: pending explicit owner selection and restrictions.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
