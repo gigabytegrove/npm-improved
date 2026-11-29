@@ -140,20 +140,68 @@ Technical insight presented: a ground-up rebuild does not mean abandoning NGINX,
 
 Before any 2.0 release, produce a first-party source provenance and dependency inventory, independently build the new application without any 1.x runtime artifacts, inspect the resulting image and process tree, and review the architecture for dependencies on legacy internal components. Run performance tests against later approved workloads and targets. A source audit or successful build alone does not establish feature parity or performance qualification. No implementation or verification is claimed here.
 
-### Q-002 — Primary application backend language
+### Q-002 — Primary application backend language and independent administration
+
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A with additional binding requirements.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+Which programming language should power NPMi 2.0's backend, management API, configuration generation and internal application services?
+
+- A — Go: compiled native executable, concurrency and HTTP tooling.
+- B — Rust: compiled native executable, ownership-based memory safety.
+- C — Node.js / TypeScript: JavaScript runtime and asynchronous I/O ecosystem.
+- D — Python: interpreter and automation ecosystem.
+- E — Another language or explicitly specified combination.
+
+Advice presented (not a separate approval): Go is well suited to network infrastructure management. Rust offers low-level resource control with additional implementation complexity. Language choice alone does not establish performance or reliability. This question does not select the proxy engine or frontend.
+
+#### Owner's verbatim answer
+
+> Q-002 — My decision: Go
+> Additional binding requirements: Go was always the best option with npmi. But I want to stress. Similar to how we're doing things now, the Admin UI must be it's own thing. I can't run on apache, or nginx. It needs to be independent so if there is an nginx crash, the admin ui is still accessible.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| FND-005 | Go MUST be the primary implementation language for the new NPMi management backend, management API, configuration generation/orchestration and internal application services. | Source review, Go build manifest, compiled runtime inspection and management API integration tests demonstrate a first-party Go backend. |
+| FND-006 | The Admin UI MUST be independently served and accessible without Apache or NGINX. Neither Apache nor NGINX may be required to serve its HTML, JavaScript, CSS, API requests, authentication or other resources essential to normal administrative access. | Directly access the configured management endpoint from an authorized client with the traffic engine stopped; login, navigation, static assets and management API remain functional. Inspect listener and request paths for independence. |
+| FND-007 | Failure of NGINX (or the selected managed traffic engine) MUST NOT terminate, restart, disable, or make the independent administration service inaccessible merely because that engine failed. The admin service lifecycle and management listener MUST be independent of traffic-engine health. | In an isolated runtime, induce unexpected traffic-engine process termination and a startup failure; verify the same management endpoint remains accessible throughout, with authenticated requests and administration session intact. Repeat for invalid proxy configuration and failed reload. |
+| FND-008 | The administration UI MUST retain independent access during a traffic-engine outage so an administrator can inspect its state and perform available administration operations without relying on the failed proxy. | During an induced failure, verify the UI accurately reports proxy failure, provides relevant diagnostic information and does not misrepresent unavailable proxy-dependent operations as successful. Specific recovery actions remain OPEN for the recovery Q&A. |
+
+#### Scope, restrictions and failure behavior
+
+- Go is approved for the management backend; Rust, Node.js/TypeScript and Python are not approved as replacement application backends. Frontend JavaScript or TypeScript, build-time tooling, ordinary Go dependencies, and auxiliary components are separate decisions and are not categorically prohibited or approved by this answer.
+- Admin traffic must not be routed through the managed reverse-proxy service as its only access path. A direct authorized management access path must remain available. Apache must not be introduced as a required admin web server.
+- Keep the single application container requirement LOCK-001: independence concerns service and failure boundaries, not authorization for a second container or external mandatory admin service.
+- The separate administration endpoint must not become unavailable solely because a proxy-dependent health check fails or because process supervision handles a proxy crash. Container/process lifecycle design, health-check semantics, restart policy and service recovery mechanisms remain OPEN; they must satisfy FND-007.
+- The UI may report unavailable traffic-dependent features truthfully; it must not display false success, indefinite loading or a misleading healthy status when the traffic engine has failed.
+- This requirement addresses traffic-engine failure. It does not promise uninterrupted administration if the management process itself crashes, the entire container or host stops, storage/network access is lost, or the authorized management endpoint is unreachable. Those failure domains require their own decisions.
+- Serving the UI directly from Go's HTTP server is a possible implementation consistent with the answer, not a separately approved framework, package, binary layout or supervision design.
+- Exact management port, binding, HTTP/TLS policy, authentication, process model, recovery actions, Go version, dependency policy and resource targets remain OPEN. The mention of NGINX is preserved verbatim; proxy-engine selection is asked separately in Q-003 rather than inferred.
+
+#### Required verification
+
+On each supported release platform, demonstrate independent direct management access when the traffic engine is healthy, stopped, unexpectedly terminated, unable to start, and unable to reload an invalid configuration. Exercise authenticated page navigation, essential UI assets, management API and truthful failure reporting while the proxy is unavailable; verify no shared health/supervision policy restarts the whole application merely because the proxy failed. After restoring the traffic engine, verify both traffic and administrative access. Document the actual results and distinguish engine failure from total host/container failure. No implementation or test execution is claimed.
+
+### Q-003 — Traffic / reverse proxy engine
 
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Which language/runtime should implement the new NPMi management backend, API, configuration orchestration and application services?
+Which engine should handle production HTTP/HTTPS and applicable TCP/UDP proxy traffic, separately from the independent Go administration service?
 
-- A — Go: compiled native executable, integrated concurrency and HTTP tooling; explicit resource and lifecycle management, with ecosystem choices for database drivers and other features.
-- B — Rust: compiled native executable and memory safety without garbage collection; stricter ownership model and typically more implementation complexity.
-- C — Node.js / TypeScript: mature web and asynchronous I/O ecosystem; requires a JavaScript runtime, with memory and concurrency behavior to qualify.
-- D — Python: mature automation and integration ecosystem; interpreter and dependency packaging, with worker/concurrency design to qualify.
-- E — Another language or explicitly specified combination.
+- A — NGINX Open Source: first-party Go management application generates and manages NGINX configuration; established HTTP reverse proxy and stream modules. Module availability and exact feature support must be qualified.
+- B — Caddy: first-party Go management application controls Caddy; integrated HTTPS automation and configuration API. General Layer 4 proxy functionality requires additional modules or components.
+- C — HAProxy: first-party Go management application controls HAProxy; strong HTTP and TCP load balancing; general-purpose UDP stream and certificate automation parity need separate qualification or components.
+- D — First-party Go proxy engine: build and maintain the actual traffic engine as well as the management application; substantially greater protocol, compatibility, security and operational testing responsibility.
+- E — Another engine or explicitly defined combination.
 
-Technical insight (advice only): Go is a strong candidate for a compact network-service control plane, but language alone does not establish performance, security or reliability. The choice does not determine the proxy engine, UI framework, database, updater architecture or dependency policy.
+Technical insight (advice only): NGINX Open Source can preserve familiar NPM/NPMi proxy semantics while permitting a completely new management implementation. A new application does not require reinventing the traffic engine. The independent Admin UI requirements FND-006–008 apply regardless of the selected engine. No engine, module, edition or version is approved by this insight.
 
-Acceptance criteria: pending the owner's decision and any stated exceptions.
+Acceptance criteria: pending explicit engine selection and subsequent feature decisions.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
