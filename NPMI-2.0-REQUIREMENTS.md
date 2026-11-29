@@ -1260,16 +1260,60 @@ Generate each approved NPMi error status and Default Site response using real re
 
 ### Q-021 — Advanced NGINX configuration
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Retain familiar Advanced NGINX configuration: optional per-object raw NGINX directives in documented applicable contexts, restricted to explicitly authorized administrators, validated and immediately applied, with unsafe or unsupported directives rejected.
+- B — Structured native configuration only; explicitly resolve migration of legacy snippets.
+- C — Custom advanced configuration requirements.
+
+Advice presented: retain the familiar Advanced field as an optional escape hatch for unusual legitimate proxy requirements rather than building dedicated controls for every possible directive. Keep it administrator-controlled and scoped to the relevant context, with complete configuration validation and protection of unrelated services and the host. Syntax validation alone is not a security boundary. The example editor and its contents were illustrative, not approved UI or default configuration.
+
+#### Owner's verbatim answer
+
+> Q-021 — My decision: Retain familiar Advanced NGINX configuration
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-062 | NPMi MUST retain the familiar optional Advanced configuration field for administrator-authored NGINX directives in documented applicable managed-object contexts. Ordinary proxy configuration MUST remain possible using approved structured controls without raw directives. | Create and edit a representative supported object with and without an Advanced snippet; verify the permitted directive changes actual request behavior, and confirm ordinary creation needs no snippet. |
+| PRX-063 | Editing and activation of Advanced directives MUST be restricted to explicitly authorized administrators. The mechanism MUST respect object-level authorization where applicable and MUST NOT expose arbitrary shell execution, unrestricted nginx.conf editing or unrestricted host-file access. | Test UI and direct API operations as authorized and unauthorized users; exercise attempts to escape the permitted context or invoke unapproved execution/file access. Exact role and permission model remains OPEN. |
+| PRX-064 | The Advanced mechanism MUST reject unsupported, context-invalid or unsafe directives and combinations that could compromise management, host privileges, unrelated routes or controlled configuration. Syntax validity alone MUST NOT be treated as proof of safety. | Test supported snippets and syntactically valid but prohibited constructs, context escapes, nested directives, include/file references and attempts to bypass controlled security boundaries; verify rejection with actionable diagnostics. Exact permitted contexts and directive policy remain OPEN. |
+| PRX-065 | Advanced snippets MUST pass full effective candidate configuration validation and the approved immediate Save and Apply pipeline. Failed validation or activation MUST preserve or recover last known-good state, report the failure truthfully and preserve independent administration. | Exercise valid and invalid snippets, cross-object conflicts, activation failures and interrupted saves; inspect actual effective configuration and unrelated traffic. |
+| PRX-066 | Interactions between structured settings and Advanced directives MUST be deterministic and documented. Conflicting or unsafe combinations MUST NOT silently override approved security controls or produce a misleading UI representation of active behavior. | Test duplicate and conflicting settings, permitted customizations and security-sensitive overrides; compare actual NGINX behavior with configuration and diagnostics. Exact precedence and conflict policy remain OPEN. |
+| PRX-067 | Legacy NPM/NPMi Advanced snippets MUST be assessed during the approved migration workflow. Compatible snippets and behavior MUST be preserved; unsafe, unsupported or context-incompatible snippets MUST be explicitly identified and resolved rather than silently discarded, activated or weakened. | Migrate representative valid, conflicting and unsupported snippets; verify behavior for compatible cases and safe handling/reporting for unresolved cases. |
+| PRX-068 | Advanced configuration MUST remain a practical scoped escape hatch using NGINX Open Source and the existing first-party configuration engine. It MUST NOT introduce an unrestricted global configuration editor, arbitrary command runner, plugin platform, additional permanent service or an unapproved dependency. | Review UI/API scope, runtime inventory and implementation traceability against GOV-002, the approved selective privilege model and independent supervision requirements. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved. Structured-only option B is not the approved scope. PRX-016–024 and PRX-025–031 remain binding; the Advanced field does not authorize replacement of native fields or expanded native location functionality.
+- A raw NGINX snippet is privileged configuration input, not an ordinary escaped text field. Treat it as untrusted input to the management/configuration engine even when supplied by an authenticated administrator.
+- Exact per-object and location contexts, directive allowlist or other constrained policy, parsing mechanism, handling of nested blocks and includes, conflict/precedence rules, resource limits, authorization granularity and legacy compatibility remain OPEN where material. No specific parser, library or sandbox is approved.
+- The example proxy_read_timeout and proxy_buffering directives do not establish defaults or approve arbitrary overrides of the structured fields.
+- Do not claim complete compatibility with every legacy snippet or all NGINX directives; any limitation affecting approved functionality requires explicit owner resolution.
+- No application code, NGINX configuration, release image or running deployment has been changed or tested.
+
+#### Required verification
+
+Qualify actual behavior of approved Advanced directives in their permitted contexts and demonstrate normal structured configuration without snippets. Exercise authorization, context boundaries, syntactically valid prohibited input, unsafe file or execution requests, security bypass attempts, cross-object conflicts, failed activation and interrupted changes. Verify preservation of known-good state, unrelated traffic and independent Admin availability. Test legacy snippet migration after its contract is approved. Record actual runtime and security evidence; successful nginx syntax validation is insufficient.
+
+### Q-022 — Proxy access lists
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Should NPMi retain the familiar Advanced configuration field for administrator-authored NGINX directives?
+What functionality should NPMi provide through its familiar reusable HTTP proxy Access Lists?
 
-- A — Retain a familiar, optional per-object Advanced field for raw NGINX directives in documented applicable configuration contexts. Restrict editing to explicitly authorized administrators, validate the complete candidate configuration and activate through immediate Save and Apply; preserve known-good state on failure. Reject unsupported or unsafe directives that could compromise management, host privileges, unrelated routes or controlled configuration. This is not unrestricted access to nginx.conf or arbitrary shell commands. Exact allowed directives, contexts and migration handling require qualification.
-- B — Structured native configuration only; no administrator-authored raw NGINX directives. Existing legacy snippets must be explicitly assessed and migrated or resolved without silent loss of behavior.
-- C — Another explicitly specified advanced configuration policy.
+- A — Familiar reusable access lists: allow/deny client IPv4 and IPv6 addresses or CIDR ranges, optional HTTP Basic Authentication with locally managed access-list credentials, and selectable require-both or satisfy-either behavior when both IP restrictions and authentication are configured. Allow association with multiple compatible HTTP proxy hosts, including clear default allow/deny behavior and inheritance by custom locations. Keep ordinary public proxy hosts easy to configure without an access list. Protect credentials and use the approved source-address trust policy.
+- B — IP/CIDR access lists only, without native HTTP Basic Authentication. Legacy credential-based lists and behavior would require explicit migration resolution.
+- C — Another explicitly specified access-list scope.
 
-Advice only: A is recommended as a familiar escape hatch for legitimate unusual proxy requirements without building a dedicated structured UI for every NGINX directive. Keep it optional, scoped and administrator-controlled. NGINX syntax validation alone is not a security boundary; an otherwise syntactically valid directive may alter routing, access controls, file exposure or resource usage. The precise allowed contexts, directive policy, privilege model, conflict handling and legacy snippet compatibility require explicit resolution where material. Do not create a global arbitrary configuration editor, raw shell execution feature, plugin system or unrestricted host-file access. B is simpler and safer to constrain but may sacrifice existing flexibility. No raw configuration implementation, exact allowlist, exception or dependency is approved by this advice.
+Advice only: A is recommended because it preserves familiar NPM/NPMi functionality and lets an administrator protect a private web service without implementing authentication in that application. Reusable lists avoid duplicate policy configuration. Basic Authentication is not single sign-on, a replacement for the Admin account system or suitable for sending credentials over unencrypted public connections. Explicitly warn about plaintext use; exact TLS enforcement, credential storage, rule ordering, default outcomes, challenge behavior and authorization remain OPEN where necessary. No LDAP, SAML/OIDC, external identity provider, group hierarchy, arbitrary policy language or comprehensive identity platform is proposed. Access Lists are separate from management trusted networks, host firewall and traffic abuse/rate-limit controls. GOV-002 applies.
 
-Acceptance criteria: pending owner choice. If retained, test allowed directives with real requests, rejected unsafe/context-invalid directives, attempts to bypass security or affect unrelated hosts, full candidate validation, failed activation and legacy migration. Verify that ordinary structured configuration requires no raw snippets. No implementation is authorized.
+Acceptance criteria: pending explicit owner choice. Test actual allowed and denied IPv4/IPv6 requests, trusted source identity and spoofed forwarding headers, credential challenges and verification if approved, selected combination behavior, reusable list changes, custom-location inheritance and preservation of known-good configuration. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
