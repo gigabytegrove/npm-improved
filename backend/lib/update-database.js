@@ -51,7 +51,9 @@ function readSnapshot(filename, expected) {
   return snap;
 }
 async function main() {
-  const [action, expected, filename] = process.argv.slice(2);
+  const [action, expected, filename, sourceSchema, sourceConnection] = process.argv.slice(2);
+  if (sourceSchema && sourceSchema !== schema()) throw Error("Source migration files differ from the candidate.");
+  if (sourceConnection && sourceConnection !== connection()) throw Error("Source database connection differs from the candidate.");
   if (action === "inspect" && expected === "sqlite") {
     if (engine() !== "sqlite") throw Error("Active database engine differs from the authenticated request.");
     const filename = configGet("database").knex.connection.filename;
@@ -71,8 +73,12 @@ async function main() {
       const rows = {};
       for (const name of tables) rows[name] = await trx(name).select("*");
       const data = v8.serialize({format: 1, engine: expected, schema: schema(), connection: connection(), rows});
-      const fd = fs.openSync(filename, "wx", 0o600);
+      const temporary = filename + ".tmp";
+      const fd = fs.openSync(temporary, "wx", 0o600);
       try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(temporary, filename);
+      const parent = fs.openSync(new URL(".", pathToFileURL(filename)), "r");
+      try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
       return;
     }
     const snap = readSnapshot(filename, expected);

@@ -198,6 +198,47 @@ def verify_identity(before, after):
         require(peers(before[1]) <= peers(after[1]), "NPMX peer membership changed")
     require(before[2] == after[2], "NPMX cluster credential changed")
 
+# Read the real backend connection rather than guessing from Compose mode.
+# Only a digest of connection configuration leaves the running application.
+DB_PROBE = r"""
+import fs from "node:fs";
+import crypto from "node:crypto";
+import db from "/app/db.js";
+import { configGet, getDatabaseRuntime, isSqlite, isMysql, isPostgres } from "/app/lib/config.js";
+const digest = data => crypto.createHash("sha256").update(data).digest("hex");
+const files = fs.readdirSync("/app/migrations").filter(name => name.endsWith(".js")).sort();
+const schema = digest(JSON.stringify(files.map(name => [name, digest(fs.readFileSync("/app/migrations/" + name))])));
+const engine = isSqlite() ? "sqlite" : isMysql() ? "mysql" : isPostgres() ? "postgres" : "unknown";
+try {
+  const config = configGet("database");
+  const counts = {};
+  for (const table of ["user","proxy_host","redirection_host","dead_host","stream","certificate","access_list"]) {
+    if (await db().schema.hasTable(table)) counts[table] = Number((await db()(table).count({count:"*"}).first()).count);
+  }
+  const row = await db()("setting").where({id:"instance-sync"}).first() || null;
+  if (row && typeof row.meta === "string") row.meta = JSON.parse(row.meta);
+  console.log("NPMI_DATABASE_PROBE=" + JSON.stringify({engine, shared:Boolean(getDatabaseRuntime().shared),
+    schema, connection:digest(JSON.stringify(config)), filename:config.knex?.connection?.filename || null,
+    host:config.host || null, name:config.name || null, user:config.user || null, port:config.port || null, counts, identity:row}));
+} finally { await db().destroy(); }
+"""
+
+def probe_database(cid):
+    result = output("docker", "exec", cid, "/command/with-contenv", "node", "--input-type=module", "-e", DB_PROBE, timeout=120)
+    records = [line.removeprefix("NPMI_DATABASE_PROBE=") for line in result.splitlines()
+               if line.startswith("NPMI_DATABASE_PROBE=")]
+    require(len(records) == 1, "Could not verify existing database configuration")
+    db = json.loads(records[0])
+    require(db["engine"] in ("sqlite", "mysql", "postgres"), "Unsupported active database engine")
+    require(not db["shared"], "Shared MySQL requires coordinated maintenance across all database nodes")
+    return db
+
+def external_identity(root, probe):
+    secret = root / "data/cluster-secret"
+    if secret.exists():
+        check_regular(secret)
+    return probe["counts"], probe["identity"], hashlib.sha256(secret.read_bytes()).hexdigest() if secret.exists() else None
+
 def database_filename(c, root):
     env = environment({"environment": c["Config"]["Env"]})
     runtime = root / "data/database-config.json"
@@ -403,8 +444,9 @@ def migrate(selected):
         require(not project_ids(NAME), "Canonical project name already in use")
     taken = run("docker", "inspect", NAME, capture=True, check=False)
     require(taken.returncode != 0 or json.loads(taken.stdout)[0]["Id"] == c["Id"], "Canonical container name already in use")
-    dbfile = database_filename(c, old)
-    before = identity(old, dbfile)
+    db = probe_database(c["Id"])
+    dbfile = database_filename(c, old) if db["engine"] == "sqlite" else None
+    before = identity(old, dbfile) if dbfile is not None else external_identity(old, db)
     resolved = model(old, project, files, old / ".env")
     raw = model(old, project, files, old / ".env", raw=True)
     candidate = candidate_model(raw, resolved, old)
@@ -426,11 +468,16 @@ def migrate(selected):
     has_systemd = Path("/run/systemd/system").is_dir()
     active_watchers = [w for w in watchers if has_systemd and systemd_active(w)]
     require(not any(has_systemd and systemd_active(j) for j in jobs), "An existing updater job is active")
-    require(not (old / "data/host-update-request.json").exists(), "Legacy update is queued")
+    # The retired updater may have left a queued request or preflight status
+    # even though no service is executing it. Cancel only after the watchers
+    # are stopped and the original request is safely in the recovery archive.
     status = old / "data/update-status.json"
     if status.exists():
         check_regular(status)
-        require(json.loads(status.read_text()).get("state") not in ACTIVE, "An existing update is active")
+    for name in ("host-update-request.json", "embedded-update-request.json"):
+        queued = old / "data" / name
+        if queued.exists():
+            check_regular(queued)
     recovery = Path("/root") / ("npm-improved-transition-" + time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()) + ".tar")
     original_mode = stat.S_IMODE(old.stat().st_mode)
     original_uid, original_gid = old.stat().st_uid, old.stat().st_gid
@@ -445,7 +492,8 @@ def migrate(selected):
         for cid in running:
             run("docker", "stop", "-t", "30", cid, timeout=90)
             stopped.append(cid)
-        before = identity(old, dbfile)
+        if dbfile is not None:
+            before = identity(old, dbfile)
         run("tar", "--acls", "--xattrs", "--numeric-owner", "-cpf", recovery, "-C", old.parent, old.name, timeout=3600)
         run("tar", "-tf", recovery, capture=True, timeout=3600)
         print("Verified recovery archive:", recovery, flush=True)
@@ -460,6 +508,12 @@ def migrate(selected):
                 "secret_digest": before[2], "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n").encode())
             owner = (ROOT / "data").stat()
             os.chown(checkpoint, owner.st_uid, owner.st_gid)
+        for name in ("host-update-request.json", "embedded-update-request.json"):
+            (ROOT / "data" / name).unlink(missing_ok=True)
+        # Old updater history cannot be used as an embedded rollback target.
+        atomic(ROOT / "data/update-status.json", (json.dumps({"state": "idle", "message": "Legacy updater retired by v1.8.3 transition."}) + "\n").encode())
+        owner = (ROOT / "data").stat()
+        os.chown(ROOT / "data/update-status.json", owner.st_uid, owner.st_gid)
         atomic(ROOT / "compose.yaml", (json.dumps(candidate, indent=2) + "\n").encode())
         atomic(ROOT / ".env", candidate_env((ROOT / ".env").read_text(), image).encode())
         preview = model(ROOT, NAME, [ROOT / "compose.yaml"], ROOT / ".env")
@@ -478,7 +532,11 @@ def migrate(selected):
         require({k: replace_root(v, old) for k, v in a.items() if k not in INTERNAL_ENV} ==
                 {k: v for k, v in b.items() if k not in INTERNAL_ENV}, "Unrelated environment changed")
         payload = create_payload(c, old_image, new_image, app, old, token)
-        atomic(ROOT / ".npmi-legacy-transition.json", json.dumps({"id": token}).encode())
+        marker = {"id": token}
+        if dbfile is None:
+            marker.update(database_engine=db["engine"], source_schema=db["schema"],
+                          source_connection=db["connection"])
+        atomic(ROOT / ".npmi-legacy-transition.json", json.dumps(marker).encode())
         if old_name == NAME:
             run("docker", "rename", c["Id"], NAME + "-legacy-" + c["Id"][:12])
             renamed = True
@@ -491,7 +549,13 @@ def migrate(selected):
         new = inspect(NAME)
         require(new["Id"] != c["Id"] and labels(new).get(LABEL) == "self-contained-host", "Wrong replacement container")
         health(new["Id"], VERSION, embedded=True)
-        verify_identity(before, identity(ROOT, dbfile))
+        if dbfile is not None:
+            verify_identity(before, identity(ROOT, dbfile))
+        else:
+            after = probe_database(new["Id"])
+            require(after["engine"] == db["engine"] and after["connection"] == db["connection"],
+                    "External database connection changed")
+            verify_identity(before, external_identity(ROOT, after))
         require(not (ROOT / "data/npmx-update-identity-checkpoint.json").exists(), "NPMX identity checkpoint not reconciled")
         # The candidate cannot accept mutation APIs before this point. Enable
         # automatic restarts and publish the commit before releasing it.
@@ -499,6 +563,8 @@ def migrate(selected):
         engine("POST", "/containers/" + new["Id"] + "/update", {"RestartPolicy": policy})
         (ROOT / ".npmi-legacy-transition.json").unlink()
         committed = True
+        for name in (".npmi-legacy-database.snapshot", ".npmi-legacy-database-restored"):
+            (ROOT / name).unlink(missing_ok=True)
         run("docker", "exec", new["Id"], "touch", "/run/npm-improved/activation-ready")
         run("docker", "rm", c["Id"], *(x["Id"] for x in others))
         if has_systemd:
@@ -521,6 +587,28 @@ def migrate(selected):
             replacement = find_candidate(token)
             if replacement:
                 require(replacement not in ids, "Refusing to remove the original application")
+                # If the candidate captured an external DB, it may have
+                # performed startup writes. Restart only that same candidate
+                # in recovery-only mode before restoring the filesystem.
+                snapshot = ROOT / ".npmi-legacy-database.snapshot"
+                if dbfile is None and snapshot.exists():
+                    check_regular(snapshot)
+                    run("docker", "stop", "-t", "30", replacement, timeout=90, check=False)
+                    marker["restore"] = True
+                    atomic(ROOT / ".npmi-legacy-transition.json", json.dumps(marker).encode())
+                    run("docker", "start", replacement)
+                    restored = ROOT / ".npmi-legacy-database-restored"
+                    deadline = time.monotonic() + 1800
+                    while time.monotonic() < deadline:
+                        if restored.is_file() and restored.read_text().strip() == token:
+                            break
+                        if not inspect(replacement)["State"]["Running"]:
+                            require(restored.is_file() and restored.read_text().strip() == token,
+                                    "External database recovery failed; original archive and candidate retained")
+                            break
+                        time.sleep(2)
+                    require(restored.is_file() and restored.read_text().strip() == token,
+                            "External database recovery timed out; original archive and candidate retained")
                 run("docker", "rm", "-f", replacement)
             if changed:
                 # Retain the failed replacement in a private temporary path.

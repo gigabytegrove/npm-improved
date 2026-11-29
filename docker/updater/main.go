@@ -426,12 +426,34 @@ func startupGate()error{
 	if _,err:=os.Lstat(projectMount);errors.Is(err,os.ErrNotExist){return markActivated()}
 	tx,err:=loadJournal();if err!=nil{return err}
 	if tx==nil{
-		var legacy struct { ID string `json:"id"` }
+		var legacy struct {
+			ID string `json:"id"`
+			DatabaseEngine string `json:"database_engine"`
+			SourceSchema string `json:"source_schema"`
+			SourceConnection string `json:"source_connection"`
+			Restore bool `json:"restore"`
+		}
 		err:=readJSONFile(projectMount+"/.npmi-legacy-transition.json",&legacy,true)
 		if errors.Is(err,os.ErrNotExist){return markActivated()}
 		if err!=nil{return err}
 		if !txPattern.MatchString(legacy.ID)||legacy.ID!=os.Getenv("NPMI_LEGACY_TRANSITION_ID"){return errors.New("legacy transition ownership mismatch")}
-		return removeIfExists(activationPath)
+		if err:=removeIfExists(activationPath);err!=nil{return err}
+		// A legacy external DB must be recoverable before any candidate service
+		// starts. The host transition may restart this same candidate in
+		// recovery-only mode; it never starts a separate database helper.
+		if legacy.DatabaseEngine!=""{
+			ctx,cancel:=context.WithTimeout(context.Background(),30*time.Minute);defer cancel()
+			file:=projectMount+"/.npmi-legacy-database.snapshot"
+			if legacy.DatabaseEngine!="mysql"&&legacy.DatabaseEngine!="postgres"{return errors.New("invalid legacy database recovery engine")}
+			if legacy.Restore{
+				if err:=runCommand(ctx,"node","/app/lib/update-database.js","restore",legacy.DatabaseEngine,file,legacy.SourceSchema,legacy.SourceConnection);err!=nil{return err}
+				if err:=atomicFile(projectMount+"/.npmi-legacy-database-restored",[]byte(legacy.ID+"\n"),0600,0,0);err!=nil{return err}
+				return errors.New("legacy recovery completed; application startup intentionally held")
+			}
+			if _,err:=os.Lstat(file);!errors.Is(err,os.ErrNotExist){return errors.New("legacy database recovery snapshot already exists")}
+			if err:=runCommand(ctx,"node","/app/lib/update-database.js","capture",legacy.DatabaseEngine,file,legacy.SourceSchema,legacy.SourceConnection);err!=nil{return err}
+		}
+		return nil
 	}
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Minute);defer cancel()
 	d,err:=openEngine(ctx);if err!=nil{return err}
