@@ -1849,16 +1849,59 @@ Qualify the three management scopes against the three approved deployment topolo
 
 ### Q-033 — Firewall backend and host compatibility
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Native nftables management backend, with one unified NPMi rule model for IPv4/IPv6, scoped and full-host management, qualified Docker coexistence and explicit reporting of unsupported managed environments.
+- B — Native nftables and separately maintained legacy iptables/ip6tables compatibility backends.
+- C — Custom firewall backend requirements.
+
+Advice presented: standardize on native nftables to avoid maintaining two independent firewall engines. Docker's own choice of firewall backend is distinct from NPMi's backend; Docker using iptables does not by itself require NPMi to implement iptables management. Actual packet traversal and coexistence must be qualified.
+
+#### Owner's verbatim answer
+
+> Q-033 — My decision: Native nftables management backend
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| FW-019 | NPMi MUST use native Linux nftables as its sole managed firewall backend, with a common policy model for IPv4 and IPv6 and the approved NPMi-scoped and full-host ingress modes. No separately maintained iptables/ip6tables management backend is authorized. | Inspect implementation and runtime inventory; qualify real IPv4/IPv6 ingress decisions for both managed scopes using nftables and verify that no independent legacy backend is required. |
+| FW-020 | NPMi MUST maintain explicit ownership of its managed rules and preserve unrelated nftables, iptables and Docker-managed configuration. It MUST NOT flush unrelated rulesets, change Docker's firewall backend automatically or assume that native nftables alone guarantees coexistence. | Exercise managed rule creation, updates, removal, restart and mode transitions on test hosts with representative existing rules and applicable Docker firewall backends. Compare actual traffic and unrelated rules before and after. |
+| FW-021 | Native nftables enforcement MUST attach to the actual authorized packet path for each approved topology and supported network mode. Appropriate address families, hooks, rule priorities, connection state and required network-control traffic MUST be qualified. A successful ruleset load alone MUST NOT count as proof of ingress enforcement. | Send real external TCP/UDP traffic across applicable host-local, bridge/published and directly addressed container paths; inspect observed decisions, counters and actual packet traversal. |
+| FW-022 | NPMi MUST detect and report whether the required nftables facilities, network namespace access and explicitly authorized privileges are available for the selected management scope. It MUST NOT silently fall back to iptables, unmanaged operation or a narrower enforcement boundary while reporting successful managed protection. | Exercise missing kernel facilities, insufficient privileges, incompatible namespaces and unsupported environments; verify truthful status, actionable errors and explicit operator choice for any mode change. |
+| FW-023 | nftables changes MUST follow the approved validated, recoverable firewall activation workflow, preserve last known-good enforcement on failure where possible, prevent management lockout and support safe removal of only NPMi-owned enforcement. Exact transaction, persistence and recovery mechanics remain OPEN. | Inject invalid rules, interrupted updates, conflicts and failed activation on disposable test hosts; verify actual retained or recovered enforcement, authorized recovery access and unrelated traffic. |
+| FW-024 | Managed firewall compatibility MUST be established through an explicit platform, topology, network-mode and management-scope qualification matrix. Unmanaged deployment compatibility MUST NOT be represented as managed firewall compatibility. Material gaps against the approved universal Docker compatibility goals MUST be identified and resolved with the owner. | Qualify actual supported Linux environments and assess Docker Desktop, rootless Docker, NAS and other constrained environments; document capabilities, real test evidence, unsupported combinations and unresolved blockers. |
+| FW-025 | The nftables backend MUST remain within the approved single-container, shared-codebase and selective-privilege architecture. No firewall sidecar, permanent separate agent, unrestricted privileged container or unrestricted Docker socket is authorized by this decision. | Review actual deployment, capabilities, process inventory and implementation against LOCK-001, DEP-050–055 and FW-001–018; verify selected managed scopes using only approved privileges. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved. The separate legacy iptables/ip6tables backend in option B is not approved. Preserve all approved firewall modes and three deployment topologies.
+- Native nftables is a backend selection, not approval of a particular Go library, command invocation, netlink implementation, namespace entry mechanism, capability grant, table/chain layout, hook priority or Docker daemon modification.
+- Existing Docker iptables or nftables rules may coexist with NPMi's managed scope only where actual behavior has been qualified. Do not promise that NPMi-owned rules override every other firewall policy or that an NPMi allow rule guarantees external reachability.
+- Managed enforcement on Docker Desktop, rootless Docker, constrained NAS platforms and other environments has not been established. Full-host management requires an actual authorized host enforcement boundary. Resolve material gaps explicitly; do not silently relax privileges or substitute unmanaged operation for approved managed features.
+- No application code, firewall rules, production infrastructure, deployment, release artifact or runtime tests have been changed.
+
+#### Required verification
+
+Qualify native nftables using disposable infrastructure and real external IPv4/IPv6 TCP/UDP traffic across applicable topology, network-mode and management-scope combinations. Verify coexistence with existing host and Docker rules, actual ingress enforcement, necessary network-control traffic, rule ownership, lockout prevention, interrupted activation, recovery, safe relinquishment and restart. Test unavailable facilities and privileges and document platform limitations. Confirm the single-container and selective-privilege constraints. Record actual packet-path and rule evidence; do not claim a platform is qualified from syntax or package availability alone.
+
+### Q-034 — Firewall rule policy and operator controls
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Which firewall backend support policy should NPMi adopt for managed deployments? This is a material maintainability and platform-compatibility choice, rather than a separate decision for every ordinary rule or safety control.
+How much manual firewall rule functionality should NPMi offer alongside its automatic listener-aware rules? Both options preserve approved unmanaged, NPMi-scoped and explicitly authorized full-host management, IPv4/IPv6 support, management/recovery protection, safe activation and rule ownership.
 
-- A — One native Linux nftables management backend. Use a common NPMi-owned rule model and isolated ownership boundaries for IPv4/IPv6, scoped and full-host ingress. Qualify coexistence with the actual Docker firewall backend and existing host firewall rules. On environments where native nftables enforcement or the required authorized access is unavailable, explicitly report the limitation and retain unmanaged operation; material compatibility gaps require owner resolution.
-- B — Native nftables plus a separately maintained iptables/ip6tables compatibility backend for environments that cannot use native nftables management. Both backends MUST implement the same approved policy and safety behavior, with explicit backend detection/selection and qualification of actual packet paths and Docker coexistence. No silent fallback or mixing of incompatible rule mechanisms.
-- C — Another explicitly specified firewall backend support policy.
+- A — Automatic listener-aware rules with straightforward manual exceptions: open enabled public HTTP/HTTPS and stream listeners according to their configured ingress policy; restrict Admin to trusted sources; provide explicit allow/deny source IP or CIDR restrictions for applicable NPMi listeners; support operator-defined TCP/UDP host-service exceptions in full-host mode (including SSH). Support the already approved optional host-wide default-deny policy, clear effective rule display and safe management/recovery access. Use a small structured interface, not a raw nftables editor or a general-purpose firewall rule engine. Exact defaults and precedence must be documented and qualified.
+- B — All of A plus a general ordered custom ingress rule editor within the explicitly authorized scope, supporting source/destination address or CIDR, protocol, port/range, interface matching, action and explicit rule priority. This introduces rule ordering, conflict analysis and additional safety/qualification responsibilities. No outbound firewall management, NAT/router configuration or arbitrary raw nftables scripting is included.
+- C — Another explicitly specified firewall policy or operator-control scope.
 
-Advice only: A is recommended as the simpler architecture under GOV-002 and the shared-codebase preference. Native nftables provides a unified IPv4/IPv6 ruleset model, while separate legacy iptables/ip6tables support would increase the implementation and qualification matrix. Docker's own firewall backend and existing host rules must be considered independently: a host using Docker's iptables rules does not automatically require NPMi to implement a separate iptables backend, nor does native nftables availability alone prove safe coexistence or correct packet-path enforcement. The selected backend must not undermine the approved deployment topologies, full-host option, platform support or selective privilege boundary. Docker Desktop, rootless Docker, NAS platforms and other constrained environments require explicit capability assessment; unmanaged compatibility is not evidence of managed host-firewall compatibility. No particular library, command execution method, namespace entry method, kernel capability, rule layout, Docker daemon backend change, additional container or privileged helper is approved by this proposal.
+Advice only: A is recommended under GOV-002. Automatic rules linked to actual enabled listeners, source restrictions and practical host-service exceptions provide most of the value of an integrated reverse-proxy firewall without turning NPMi into a general firewall administration product. B is appropriate if operators genuinely need a more flexible ingress rule editor. Automatic rules must respect explicitly configured restrictions; application Access Lists and network firewall rules remain distinct. The approved full-host default-deny option, recovery access and unrelated-rule preservation remain mandatory regardless of choice. Exact rule precedence, default management scope, default ingress policies, port-range support, lifecycle behavior, management exceptions and handling of existing connections remain OPEN where material. Do not infer a particular low-level rule layout or new privilege.
 
-Acceptance criteria: pending explicit owner choice. Establish and qualify a supported environment/backend matrix using actual rules and ingress traffic, including IPv4/IPv6, host networking, bridge/published endpoints, directly addressed containers, coexistence with Docker and existing firewalls, scoped/full-host management, recovery and insufficient privileges. If B is approved, qualify equivalent enforcement and failure behavior for both native backends. Resolve material unsupported combinations explicitly before implementation. No implementation is authorized.
+Acceptance criteria: pending explicit owner choice. Verify actual allowed and denied traffic, automated listener lifecycle, manual source restrictions and host-service exceptions, applicable IPv4/IPv6 and TCP/UDP, management/recovery access, optional full-host default deny, rule conflicts and preservation of unrelated traffic and rules. If B is approved, additionally qualify matching and ordering semantics of the custom editor. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
