@@ -18,7 +18,10 @@ describe("unified instance firewall console", () => {
     expect(page).toContain("data.liveRules");
     expect(page).toContain("data.liveRulesObservedAt");
     expect(page).toContain("data.desiredPolicy");
-    expect(page).toContain("No active kernel firewall rules have been confirmed");
+    expect(page).toContain("No active rules.");
+    expect(page).not.toContain("Saving a policy alone does not make it active.");
+    expect(page).not.toContain("Save policy without enforcement");
+    expect(page).toContain("Apply firewall policy");
   });
 
   it("does not require a typed host LAN address in setup or firewall settings", () => {

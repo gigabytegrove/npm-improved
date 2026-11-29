@@ -81,6 +81,29 @@ export async function reconcileInstanceSecurity() {
   try { return await reconciling; } finally { reconciling = null; }
 }
 
+// The agent polls every five seconds. An authenticated save must report the
+// outcome of actual kernel reconciliation, not merely a desired JSON file.
+export async function applyInstanceSecurityPolicy() {
+  const policy = await reconcileInstanceSecurity();
+  const expected = crypto.createHash("sha256").update(JSON.stringify(policy, null, 2) + "\n").digest("hex");
+  const active = policy.state === "active" && policy.mode !== "unmanaged";
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const status = readJSON(statusPath, null);
+    const age = status?.checkedAt ? Date.now() - Date.parse(status.checkedAt) : Infinity;
+    const fresh = Number.isFinite(age) && age >= 0 && age < 20000;
+    if (fresh && status.policyHash === expected) {
+      if (active && status.state === "active" && status.liveRulesObserved === true &&
+          typeof status.liveRules === "string" && status.liveRules.length > 0) return policy;
+      if (!active && status.state === "deferred") return policy;
+      if (status.state === "needs_attention") throw new Error(status.error || "Kernel firewall reconciliation failed.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  const status = readJSON(statusPath, null);
+  throw new Error(status?.error || "The integrated firewall did not apply the requested policy within 15 seconds.");
+}
+
 export async function configureInstanceSecurity(input, { initial = false } = {}) {
   const config = normalizeInstanceSecurity(input);
   if (initial && config.state === "active") {
@@ -102,11 +125,15 @@ export async function configureInstanceSecurity(input, { initial = false } = {})
     };
   }
   atomicJSON(configPath, config);
-  try { await reconcileInstanceSecurity(); }
+  try {
+    if (initial) await reconcileInstanceSecurity();
+    else await applyInstanceSecurityPolicy();
+  }
   catch (error) {
     if (oldConfig.configured) atomicJSON(configPath, oldConfig);
     else fs.rmSync(configPath, { force: true });
-    await reconcileInstanceSecurity().catch(() => {});
+    if (initial) await reconcileInstanceSecurity().catch(() => {});
+    else await applyInstanceSecurityPolicy().catch(() => {});
     throw error;
   }
   return await getInstanceSecurityStatus();
@@ -120,18 +147,25 @@ export async function configureInstanceSecurity(input, { initial = false } = {})
 export async function setInstanceFirewallEnabled(enabled) {
   if (typeof enabled !== "boolean") throw new RangeError("Firewall enabled must be true or false.");
   const previous = currentSecurityConfiguration();
-  if ((previous.enabled !== false) === enabled) return await getInstanceSecurityStatus();
-  const normalized = switchInstanceFirewall(previous, enabled);
-  atomicJSON(configPath, normalized);
-  try {
-    await reconcileInstanceSecurity();
-  } catch (error) {
-    if (previous.configured) atomicJSON(configPath, previous);
-    else fs.rmSync(configPath, { force: true });
-    await reconcileInstanceSecurity().catch(() => {});
-    throw error;
+  if (!enabled && previous.enabled === false) {
+    await applyInstanceSecurityPolicy();
+    return await getInstanceSecurityStatus();
   }
-  return await getInstanceSecurityStatus();
+  if (enabled && previous.enabled !== false && previous.state === "active") {
+    await applyInstanceSecurityPolicy();
+    return await getInstanceSecurityStatus();
+  }
+  // An explicit enable action applies the configured trusted networks. Retain
+  // the two-minute remote-access confirmation to recover from a lockout.
+  const next = switchInstanceFirewall(previous, enabled);
+  return configureInstanceSecurity({
+    enabled,
+    mode: next.mode,
+    state: enabled && next.mode !== "unmanaged" ? "active" : "deferred",
+    trustedNetworks: next.trustedNetworks,
+    hostLanIp: next.hostLanIp,
+    acknowledgedDmz: next.acknowledgedDmz,
+  });
 }
 
 export async function confirmInstanceSecurityActivation() {
@@ -147,7 +181,12 @@ export async function confirmInstanceSecurityActivation() {
   const confirmed = { ...config };
   delete confirmed.pendingActivation;
   atomicJSON(configPath, confirmed);
-  await reconcileInstanceSecurity();
+  try { await applyInstanceSecurityPolicy(); }
+  catch (error) {
+    atomicJSON(configPath, config);
+    await applyInstanceSecurityPolicy().catch(() => {});
+    throw error;
+  }
   return await getInstanceSecurityStatus();
 }
 
@@ -165,7 +204,8 @@ export async function getInstanceSecurityStatus() {
   const disabledUnverified = !enabled && !disabling && (!helperReady || helper.state !== "deferred");
   const releasePending = disabling || disabledUnverified;
   const enforced = enabled && config.mode !== "unmanaged" && config.state === "active" &&
-    helperReady && helper.state === "active" && helper.policyHash === desiredHash;
+    helperReady && helper.state === "active" && helper.policyHash === desiredHash &&
+    helper.liveRulesObserved === true && typeof helper.liveRules === "string" && helper.liveRules.length > 0;
   const state = disabling ? "disabling" : disabledUnverified ? "disabled_unverified" : !enabled ? "disabled" : !config.configured ? "not_configured" : config.mode === "unmanaged" ? "unmanaged" :
     config.state === "deferred" ? "deferred" : enforced ?
       (config.pendingActivation ? "activation_pending" : "active") : "needs_attention";

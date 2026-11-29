@@ -27,7 +27,7 @@ function enforcementLabel(data: InstanceFirewallStatus) {
   if (data.enforced) return "Active — firewall reporting";
   if (data.state === "unmanaged") return "Externally managed";
   if (data.state === "not_configured") return "Setup required";
-  if (data.state === "deferred") return "Configured, not enforcing";
+  if (data.state === "deferred") return "Not applied";
   return "Needs attention";
 }
 
@@ -75,8 +75,7 @@ export default function FirewallSettings() {
     )) return;
     await execute(
       () => toggle.mutateAsync(next),
-      next ? "Firewall controls enabled. Packet filtering still requires explicit activation." :
-        "Firewall disable requested. The integrated firewall must confirm that its rules were removed.",
+      next ? "Firewall configuration applied." : "Firewall rules removed.",
     );
   }
 
@@ -114,8 +113,8 @@ export default function FirewallSettings() {
         queryClient.invalidateQueries({ queryKey: ["system-health"] }),
       ]);
       setActionMessage(state === "active" && mode !== "unmanaged"
-        ? "Temporary policy submitted. Confirm activation within two minutes after verifying management connectivity."
-        : "Instance firewall policy saved. Packet filtering has not been activated by this action.");
+        ? "Firewall rules applied. Confirm management access within two minutes."
+        : "External firewall mode saved.");
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : "Unable to save firewall policy.");
     } finally {
@@ -160,8 +159,7 @@ export default function FirewallSettings() {
               <div>
                 <h3 className="h4 mb-1">Enable instance firewall</h3>
                 <p className="text-secondary mb-0">
-                  {enabled ? "Controls are available. Enforcement is separately activated." :
-                    "Feature disabled. The integrated firewall is responsible for releasing filtering rules."}
+                  {enabled ? enforcementLabel(data) : "NPMi-managed rules removed."}
                 </p>
               </div>
             </div>
@@ -187,7 +185,6 @@ export default function FirewallSettings() {
               <strong className={styles.statusText}>
                 <IconActivityHeartbeat size={20} aria-hidden="true" /> {enforcementLabel(data)}
               </strong>
-              <p className="text-secondary small mb-0">Feature enabled does not mean a firewall is enforcing rules.</p>
             </div>
             <div>
               <div className={styles.metaLabel}>Integrated firewall</div>
@@ -207,11 +204,6 @@ export default function FirewallSettings() {
           {data.releasePending ? (
             <div className="alert alert-warning" role="status">
               The integrated firewall has not yet confirmed removal of its filtering rules.
-            </div>
-          ) : null}
-          {enabled && !data.enforced && !data.pendingUntil ? (
-            <div className="alert alert-warning" role="status">
-              NPMi has not verified active packet filtering. Saving a policy alone does not make it active.
             </div>
           ) : null}
           {data.pendingUntil ? (
@@ -285,8 +277,7 @@ export default function FirewallSettings() {
               <pre className={styles.rules} tabIndex={0} aria-label="Live nftables ruleset">{data.liveRules}</pre>
             ) : (
               <p className={styles.emptyRules} role="status">
-                No active kernel firewall rules have been confirmed by the integrated firewall.
-                The saved policy below is not proof of enforcement.
+                {data.helperError || (data.enabled ? "No active rules." : "Firewall disabled.")}
               </p>
             )}
             <details className={styles.desiredPolicy}>
@@ -390,22 +381,24 @@ export default function FirewallSettings() {
                 </label>
               ) : null}
               <div className="d-flex flex-wrap gap-2">
-                <button type="button" className="btn btn-outline-primary" disabled={busy || !enabled}
-                  onClick={() => void savePolicy("deferred")}>
-                  {savingPolicy ? "Saving…" : "Save policy without enforcement"}
-                </button>
+                {mode === "unmanaged" ? (
+                  <button type="button" className="btn btn-primary" disabled={busy || !enabled}
+                    onClick={() => void savePolicy("deferred")}>
+                    {savingPolicy ? "Applying…" : "Save external firewall mode"}
+                  </button>
+                ) : null}
                 {mode !== "unmanaged" ? (
                   <button type="button" className="btn btn-primary"
                     disabled={busy || !enabled || !confirmActivation || (mode === "dmz" && !acknowledgedDmz)}
                     onClick={() => void savePolicy("active")}>
-                    Activate firewall (confirm within 2 minutes)
+                    {savingPolicy ? "Applying…" : "Apply firewall policy"}
                   </button>
                 ) : null}
                 <button type="button" className="btn btn-outline-secondary" disabled={busy || !enabled}
                   onClick={() => void execute(
-                    () => reconcile.mutateAsync(), "Firewall reconciliation requested; check the reported rules above.",
+                    () => reconcile.mutateAsync(), "Firewall policy reconciled.",
                   )}>
-                  Refresh applied policy
+                  Reapply policy
                 </button>
               </div>
               {dirty ? <p className="text-warning-emphasis small mb-0">You have unsaved policy changes.</p> : null}
