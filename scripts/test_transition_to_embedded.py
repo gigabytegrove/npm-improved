@@ -31,6 +31,23 @@ class TransitionTests(unittest.TestCase):
             "/data": "/opt/npm-improved/data", "/etc/letsencrypt": "/opt/npm-improved/letsencrypt",
             "/run/npm-improved/project": "/opt/npm-improved", "/var/run/docker.sock": "/var/run/docker.sock"})
 
+    def test_bundled_database_keeps_engine_and_data(self):
+        for image, port, directory, target, prefix in [
+            ("mariadb:11", 3306, "mariadb", "/var/lib/mysql", "DB_MYSQL_"),
+            ("postgres:17", 5432, "postgres", "/var/lib/postgresql/data", "DB_POSTGRES_"),
+        ]:
+            old, model = self.fixture()
+            model["services"]["app"]["environment"][prefix + "HOST"] = "db"
+            model["services"]["app"]["environment"][prefix + "PORT"] = str(port)
+            model["services"]["app"]["depends_on"] = {"db": {"condition": "service_healthy"}}
+            model["services"]["db"] = {"image": image, "volumes": [{"type":"bind", "source":str(old / directory), "target":target}]}
+            candidate = migration.candidate_model(model, model, old)
+            self.assertEqual(candidate["services"]["db"]["image"], image)
+            self.assertEqual(candidate["services"]["db"]["volumes"][0]["source"], "/opt/npm-improved/" + directory)
+            self.assertEqual(candidate["services"]["db"]["ports"], [{"host_ip":"127.0.0.1","target":port,"published":str(port),"protocol":"tcp"}])
+            self.assertEqual(candidate["services"]["app"]["environment"][prefix + "HOST"], "127.0.0.1")
+            self.assertEqual(candidate["services"]["app"]["environment"][prefix + "PORT"], str(port))
+
     def test_remapped_proxy_ports_rejected(self):
         old, model = self.fixture()
         model["services"]["app"]["ports"][0]["published"] = "8080"

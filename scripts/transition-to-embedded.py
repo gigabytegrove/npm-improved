@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import sqlite3
 import stat
@@ -87,8 +88,8 @@ def port_for(app):
     return admin
 
 def candidate_model(raw, resolved, old):
-    require(set(resolved["services"]) <= {"app", "firewall"} and "app" in resolved["services"],
-            "Additional Compose services require a separately qualified database transition")
+    require(set(resolved["services"]) <= {"app", "firewall", "db"} and "app" in resolved["services"],
+            "Unknown additional services require explicit review")
     app = resolved["services"]["app"]
     require(app.get("network_mode") in (None, "", "bridge", "host"), "Unsupported existing network mode")
     require(not (set(app.get("networks") or {}) - {"default"}), "Custom networks require explicit conversion")
@@ -102,7 +103,9 @@ def candidate_model(raw, resolved, old):
     for key in ("ports", "networks", "build"):
         new.pop(key, None)
     deps = new.pop("depends_on", {}) or {}
-    require(not (set(deps) - {"firewall"}), "Unexpected dependency")
+    require(not (set(deps) - {"firewall", "db"}), "Unexpected dependency")
+    if "db" in model["services"]:
+        new["depends_on"] = {"db": {"condition": "service_healthy"}}
     new.update(container_name=NAME, network_mode="host", image="${NPM_IMAGE}")
     new["cap_add"] = list(dict.fromkeys([*(new.get("cap_add") or []), "NET_ADMIN"]))
     new["environment"] = environment(new)
@@ -122,6 +125,36 @@ def candidate_model(raw, resolved, old):
     new["volumes"] = volumes
     new["healthcheck"] = {"test": ["CMD", "/usr/bin/check-health"],
                           "interval": "10s", "timeout": "8s", "retries": 12, "start_period": "30s"}
+    if "db" in model["services"]:
+        database = resolved["services"]["db"]
+        image = database.get("image", "")
+        mysql = image.startswith(("mariadb:", "mariadb@", "mysql:", "mysql@", "docker.io/library/mariadb:", "docker.io/library/mysql:"))
+        postgres = image.startswith(("postgres:", "postgres@", "docker.io/library/postgres:"))
+        require(mysql or postgres, "Unknown bundled database image")
+        port = 3306 if mysql else 5432
+        prefix = "DB_MYSQL_" if mysql else "DB_POSTGRES_"
+        db = model["services"]["db"]
+        require(not database.get("build") and not database.get("network_mode"), "Nonstandard bundled database networking")
+        require(not (set(database.get("networks") or {}) - {"default"}), "Custom database network requires explicit review")
+        published = database.get("ports") or []
+        require(len(published) <= 1, "Multiple bundled database port mappings require explicit review")
+        if published:
+            mapping = published[0]
+            require(int(mapping["target"]) == port and mapping.get("protocol", "tcp") == "tcp" and
+                    mapping.get("host_ip", "") in ("127.0.0.1", ""), "Unexpected bundled database port mapping")
+            port_on_host = int(mapping.get("published", port))
+        else:
+            port_on_host = port
+        require(1 <= port_on_host <= 65535 and port_on_host not in (80, 443, 3000, admin), "Database port conflicts with NPMi")
+        db.pop("networks", None)
+        db["network_mode"] = "bridge"
+        db["ports"] = [{"host_ip": "127.0.0.1", "target": port, "published": str(port_on_host), "protocol": "tcp"}]
+        db["container_name"] = NAME + "-db"
+        # The application no longer resolves Compose's bridge-only db alias.
+        # Existing explicitly external DB hosts are preserved.
+        if environment(app).get(prefix + "HOST") == "db":
+            new["environment"][prefix + "HOST"] = "127.0.0.1"
+            new["environment"][prefix + "PORT"] = str(port_on_host)
     return model
 
 def candidate_env(text, image):
@@ -387,6 +420,50 @@ def create_payload(old, old_image, new_image, app, root, token):
     return config
 
 
+def create_database_candidate(old, service, token):
+    # Preserve the original database image and process configuration. Only
+    # storage path, loopback publishing and Compose ownership are relocated.
+    cfg = dict(old["Config"])
+    for key in ("Image", "Hostname", "Labels"):
+        cfg.pop(key, None)
+    metadata = {k: v for k, v in labels(old).items() if not k.startswith("com.docker.compose.")}
+    metadata.update({"com.docker.compose.project": NAME, "com.docker.compose.service": "db",
+                     "com.docker.compose.project.working_dir": str(ROOT),
+                     "com.docker.compose.project.config_files": str(ROOT / "compose.yaml"),
+                     "com.docker.compose.container-number": "1", "com.docker.compose.oneoff": "False",
+                     "com.docker.compose.image": old["Image"],
+                     "io.gigabytegrove.npmi.legacy-transition": token + "-db"})
+    cfg.update(Image=old["Image"], Labels=metadata)
+    host = dict(old["HostConfig"])
+    require(not host.get("AutoRemove") and not host.get("Links") and host.get("PidMode") != "host",
+            "Nonstandard database isolation settings")
+    for key in ("Binds", "Mounts", "PortBindings", "PublishAllPorts", "Links", "NetworkMode", "ContainerIDFile"):
+        host.pop(key, None)
+    mounts = service.get("volumes") or []
+    require(len(mounts) == 1 and mounts[0]["type"] == "bind", "Unexpected database replacement mounts")
+    volume = mounts[0]
+    require(Path(volume["source"]).is_relative_to(ROOT), "Unexpected database replacement path")
+    port = service["ports"][0]
+    require(port["host_ip"] == "127.0.0.1", "Database port must be restricted to loopback")
+    host.update(NetworkMode="bridge", Mounts=[{"Type": "bind", "Source": volume["source"],
+        "Target": volume["target"], "ReadOnly": False}],
+        PortBindings={str(port["target"]) + "/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port["published"])}]},
+        PublishAllPorts=False, RestartPolicy={"Name": "no", "MaximumRetryCount": 0})
+    cfg["HostConfig"] = host
+    result = engine("POST", "/containers/create?name=" + NAME + "-db", cfg)
+    require(re.fullmatch(r"[a-f0-9]{64}", result["Id"]), "Invalid database container identity")
+    return result["Id"]
+
+def wait_database(cid):
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline:
+        state = inspect(cid)["State"]
+        require(state["Running"], "Database service exited")
+        if state.get("Health", {}).get("Status") == "healthy":
+            return
+        time.sleep(2)
+    raise RuntimeError("Database service did not become healthy")
+
 def find_candidate(token):
     found = output("docker", "ps", "-aq", "--no-trunc", "--filter",
                    "label=io.gigabytegrove.npmi.legacy-transition=" + token).splitlines()
@@ -438,8 +515,11 @@ def migrate(selected):
                 "Unexpected persistent mount: " + target)
     ids = project_ids(project)
     others = [inspect(x) for x in ids if x != c["Id"]]
-    require(all(labels(x).get("com.docker.compose.service") == "firewall" for x in others) and len(others) <= 1,
-            "Additional project containers require explicit review")
+    firewalls = [x for x in others if labels(x).get("com.docker.compose.service") == "firewall"]
+    databases = [x for x in others if labels(x).get("com.docker.compose.service") == "db"]
+    require(len(firewalls) <= 1 and len(databases) <= 1 and len(others) == len(firewalls) + len(databases),
+            "Unexpected project containers require explicit review")
+    db_container = databases[0] if databases else None
     if project != NAME:
         require(not project_ids(NAME), "Canonical project name already in use")
     taken = run("docker", "inspect", NAME, capture=True, check=False)
@@ -450,6 +530,34 @@ def migrate(selected):
     resolved = model(old, project, files, old / ".env")
     raw = model(old, project, files, old / ".env", raw=True)
     candidate = candidate_model(raw, resolved, old)
+    require(("db" in candidate["services"]) == bool(db_container), "Existing database service differs from Compose configuration")
+    bundled = False
+    if db_container:
+        db_service = resolved["services"]["db"]
+        volumes = db_service.get("volumes") or []
+        require(len(volumes) == 1 and volumes[0]["type"] == "bind", "Bundled database requires its existing persistent bind mount")
+        db_mount = volumes[0]
+        target = db_mount["target"]
+        require(target in ("/var/lib/mysql", "/var/lib/postgresql/data"), "Unrecognized bundled database data path")
+        source = Path(db_mount["source"])
+        require(source.is_relative_to(old) and source.is_dir() and source.resolve() == source,
+                "Bundled database data must remain inside the existing installation")
+        actual = db_container["Mounts"]
+        require(len(actual) == 1 and actual[0]["Type"] == "bind" and actual[0]["RW"] and
+                actual[0]["Source"] == str(source) and actual[0]["Destination"] == target,
+                "Bundled database mount differs from Compose configuration")
+        expected_engine = "mysql" if target == "/var/lib/mysql" else "postgres"
+        db_config = environment(db_service)
+        expected_name = db_config.get("MARIADB_DATABASE") or db_config.get("MYSQL_DATABASE") or db_config.get("POSTGRES_DB")
+        expected_user = db_config.get("MARIADB_USER") or db_config.get("MYSQL_USER") or db_config.get("POSTGRES_USER")
+        bundled = (db["engine"] == expected_engine and db["host"] in ("db", "127.0.0.1", "localhost") and
+                   db["name"] == expected_name and db["user"] == expected_user)
+        require(bundled or db["engine"] == "sqlite", "Cannot verify that the active database matches the bundled database service")
+        # A complete stopped physical backup of the existing database
+        # service is sufficient for rollback; do not duplicate its rows.
+        if bundled and db["host"] == "db":
+            require(not (old / "data/database-config.json").exists(),
+                    "A runtime database override referencing the legacy db alias requires explicit review")
     require(all(environment({"environment": c["Config"]["Env"]}).get(k) == v for k, v in
                 environment(resolved["services"]["app"]).items() if v is not None),
             "Existing Compose environment differs from the running application")
@@ -482,8 +590,11 @@ def migrate(selected):
     original_mode = stat.S_IMODE(old.stat().st_mode)
     original_uid, original_gid = old.stat().st_uid, old.stat().st_gid
     old_name = c["Name"].lstrip("/")
-    running = [x["Id"] for x in others if x["State"]["Running"]] + [c["Id"]]
+    running = [c["Id"]] + [x["Id"] for x in firewalls + databases if x["State"]["Running"]]
     stopped = []
+    replacement_db = None
+    renamed_db = False
+    failed = None
     changed = renamed = committed = False
     try:
         if active_watchers:
@@ -517,7 +628,8 @@ def migrate(selected):
         atomic(ROOT / "compose.yaml", (json.dumps(candidate, indent=2) + "\n").encode())
         atomic(ROOT / ".env", candidate_env((ROOT / ".env").read_text(), image).encode())
         preview = model(ROOT, NAME, [ROOT / "compose.yaml"], ROOT / ".env")
-        require(set(preview["services"]) == {"app"}, "Candidate must contain exactly one application service")
+        require(set(preview["services"]) == ({"app", "db"} if db_container else {"app"}),
+                "Candidate application/database services differ from the original deployment")
         app = preview["services"]["app"]
         require(app["network_mode"] == "host" and app["container_name"] == NAME and not app.get("ports"),
                 "Candidate networking differs from contract")
@@ -529,11 +641,25 @@ def migrate(selected):
                         for v in app["volumes"]), "Persistent mount changed: " + target)
         a = environment(resolved["services"]["app"])
         b = environment(app)
-        require({k: replace_root(v, old) for k, v in a.items() if k not in INTERNAL_ENV} ==
-                {k: v for k, v in b.items() if k not in INTERNAL_ENV}, "Unrelated environment changed")
+        intentional_db_env = set()
+        if bundled and db["host"] == "db":
+            prefix = "DB_MYSQL_" if db["engine"] == "mysql" else "DB_POSTGRES_"
+            intentional_db_env = {prefix + "HOST", prefix + "PORT"}
+            require(b.get(prefix + "HOST") == "127.0.0.1", "Bundled database must bind on loopback")
+        ignored = INTERNAL_ENV | intentional_db_env
+        require({k: replace_root(v, old) for k, v in a.items() if k not in ignored} ==
+                {k: v for k, v in b.items() if k not in ignored}, "Unrelated environment changed")
+        if db_container:
+            db_candidate = preview["services"]["db"]
+            if db_container["Name"].lstrip("/") == NAME + "-db":
+                run("docker", "rename", db_container["Id"], NAME + "-db-legacy-" + db_container["Id"][:12])
+                renamed_db = True
+            replacement_db = create_database_candidate(db_container, db_candidate, token)
+            run("docker", "start", replacement_db)
+            wait_database(replacement_db)
         payload = create_payload(c, old_image, new_image, app, old, token)
         marker = {"id": token}
-        if dbfile is None:
+        if dbfile is None and not bundled:
             marker.update(database_engine=db["engine"], source_schema=db["schema"],
                           source_connection=db["connection"])
         atomic(ROOT / ".npmi-legacy-transition.json", json.dumps(marker).encode())
@@ -553,12 +679,19 @@ def migrate(selected):
             verify_identity(before, identity(ROOT, dbfile))
         else:
             after = probe_database(new["Id"])
-            require(after["engine"] == db["engine"] and after["connection"] == db["connection"],
-                    "External database connection changed")
+            require(after["engine"] == db["engine"] and after["schema"] == db["schema"],
+                    "Database engine or migration source changed")
+            if bundled:
+                require(after["name"] == db["name"] and after["user"] == db["user"] and
+                        after["host"] in ("127.0.0.1", "localhost"), "Bundled database connection changed unexpectedly")
+            else:
+                require(after["connection"] == db["connection"], "External database connection changed")
             verify_identity(before, external_identity(ROOT, after))
         require(not (ROOT / "data/npmx-update-identity-checkpoint.json").exists(), "NPMX identity checkpoint not reconciled")
         # The candidate cannot accept mutation APIs before this point. Enable
         # automatic restarts and publish the commit before releasing it.
+        if replacement_db:
+            engine("POST", "/containers/" + replacement_db + "/update", {"RestartPolicy": db_container["HostConfig"].get("RestartPolicy") or {"Name": "unless-stopped"}})
         policy = c["HostConfig"].get("RestartPolicy") or {"Name": "unless-stopped"}
         engine("POST", "/containers/" + new["Id"] + "/update", {"RestartPolicy": policy})
         (ROOT / ".npmi-legacy-transition.json").unlink()
@@ -580,7 +713,13 @@ def migrate(selected):
                 binroot.rmdir()
         for file in ("host-updater-ready.json", "host-updater-maintenance.json"):
             (ROOT / "data" / file).unlink(missing_ok=True)
-        print("Transition complete: one NPMi container; embedded updater ready. Recovery archive:", recovery)
+        for file in files:
+            if file.name == "compose.firewall.yaml" and file.parent == old:
+                (ROOT / file.name).unlink(missing_ok=True)
+        if old != ROOT and old.parent == Path("/opt/npm-improved-migration"):
+            try: old.parent.rmdir()
+            except OSError: pass  # Never remove unrelated files.
+        print("Transition complete: one NPMi application container; existing optional database preserved. Recovery archive:", recovery)
     except BaseException:
         if not committed:
             print("Restoring the original application", file=sys.stderr, flush=True)
@@ -591,7 +730,7 @@ def migrate(selected):
                 # performed startup writes. Restart only that same candidate
                 # in recovery-only mode before restoring the filesystem.
                 snapshot = ROOT / ".npmi-legacy-database.snapshot"
-                if dbfile is None and snapshot.exists():
+                if dbfile is None and not bundled and snapshot.exists():
                     check_regular(snapshot)
                     run("docker", "stop", "-t", "30", replacement, timeout=90, check=False)
                     marker["restore"] = True
@@ -610,6 +749,15 @@ def migrate(selected):
                     require(restored.is_file() and restored.read_text().strip() == token,
                             "External database recovery timed out; original archive and candidate retained")
                 run("docker", "rm", "-f", replacement)
+            if db_container:
+                # Find a database candidate even when create succeeded but its
+                # response was lost. Never remove the original DB container.
+                candidate_db = find_candidate(token + "-db")
+                if candidate_db:
+                    require(candidate_db not in ids, "Refusing to remove original database container")
+                    run("docker", "rm", "-f", candidate_db)
+                if renamed_db:
+                    run("docker", "rename", db_container["Id"], db_container["Name"].lstrip("/"))
             if changed:
                 # Retain the failed replacement in a private temporary path.
                 # Never delete data before the original archive is restored.
@@ -622,11 +770,17 @@ def migrate(selected):
                 print("Failed replacement retained at:", failed, file=sys.stderr)
             if renamed:
                 run("docker", "rename", c["Id"], old_name)
-            for cid in stopped:
+            for cid in reversed(stopped):
                 run("docker", "start", cid)
+                if db_container and cid == db_container["Id"]:
+                    wait_database(cid)
             if active_watchers:
                 run("systemctl", "start", *active_watchers)
             health(c["Id"])
+            # The original is healthy and the retained archive is intact.
+            # A successful rollback must not leave a migration tree behind.
+            if failed is not None:
+                shutil.rmtree(failed)
         else:
             print("Replacement is healthy; legacy cleanup requires completion.", file=sys.stderr)
         raise
