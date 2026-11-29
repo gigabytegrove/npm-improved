@@ -96,13 +96,64 @@ Source references: README.md, CHANGELOG.md, ROADMAP.md, DOCKER.md, deploy/compos
 
 ### Q-001 — Rebuild strategy
 
-Status: PENDING OWNER ANSWER.
+Date: 2026-11-29  
+Status: APPROVED — explicit owner decision, option A.  
+Implementation status: NOT STARTED.  
+Verification status: NOT TESTED.
 
-- A — Clean-sheet application implementation; retain 1.x only for behavior, compatibility fixtures and importer research. Do not inherit its runtime or application architecture. Use reviewed reusable assets/specifications only if explicitly approved.
-- B — Selective rebuild; retain audited, approved 1.x modules that pass requirements and replace the rest. Requires an explicit allowlist and module-level decision.
-- C — Incrementally refactor the current 1.x architecture in the 2.0 branch, retaining its core implementation.
+#### Question and options presented
 
-Recommendation (not approved): A. This does not decide programming language, proxy engine, framework, database, networking or any other open question.
-Acceptance test: pending selected option and approved reuse boundaries.
+How should NPMi 2.0 relate to the existing NPMi 1.x codebase?
 
-No further architecture decisions have been approved in this register. Subsequent Q&A answers must be committed and verified on branch 2.0.
+- A — Complete ground-up rebuild: full architectural control and no inherited application technical debt; greatest development effort.
+- B — Selective rebuild: retain individually approved, proven components; potential inherited limitations.
+- C — Modernize existing codebase: faster development and easier backward compatibility; existing architectural constraints remain.
+- D — Custom approach: entirely determined by the owner.
+
+Technical insight presented: a ground-up rebuild does not mean abandoning NGINX, existing features, branding or compatibility with existing installations; it means independently implementing the application that manages them. This insight does not approve any separate technology or feature decision.
+
+#### Owner's verbatim answer
+
+> Q-001 — My decision: Complete ground-up rebuild
+> Additional binding requirements: I'm assuming to get the most out of the system moving forward, a complete rebuild is probably the best course of action. It allows us to fully optimize the system, using all of our own code base, and not have to worry about working around something that was in the original NPMi.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| FND-001 | NPMi 2.0 MUST be a complete, independently implemented ground-up rebuild of the NPMi application, not a refactor or selective rebuild of 1.x. | Source and architecture review demonstrates a new application implementation, with its own build and runtime entry points. |
+| FND-002 | NPMi 2.0 MUST use its own first-party application codebase rather than inherit the original NPM/NPMi application runtime, backend, frontend implementation or internal architectural constraints. | Source provenance inventory and dependency/build graph demonstrate no inherited 1.x application code or runtime dependency in the shipped 2.0 application. |
+| FND-003 | Architecture and implementation MUST be designed for 2.0 optimization without requiring workarounds for internal 1.x design decisions. Legacy compatibility MUST be handled at deliberately defined boundaries rather than by preserving the old application architecture. | Architecture review identifies legacy compatibility boundaries and demonstrates that core operation does not depend on the original runtime, schema or internal services. Exact compatibility requirements remain subject to Q&A. |
+| FND-004 | Existing 1.x code MAY be consulted as a behavioral and compatibility reference; it MUST NOT become the implementation foundation of 2.0. | Review of reference material, new source, and build inputs; production artifact contains no inherited application runtime. |
+
+#### Restrictions and implications
+
+- Options B and C were not selected and MUST NOT be used as the development strategy.
+- Do not carry over old application modules, runtime overlays, internal workarounds or unnecessary dependencies simply to shorten development.
+- The branch's inherited files are currently reference material only. Retain access to the reference baseline; define the new implementation layout during subsequent planning.
+- The owner's instruction to optimize is binding as a design objective. Numeric performance budgets, reference hardware and workload definitions are OPEN; no numerical target has been invented or approved.
+- The answer does not prohibit standard third-party libraries, operating-system components, external protocol implementations or NGINX itself; the precise proxy engine and dependency policies are OPEN, not implicitly approved.
+- Brand assets and historical product requirements are not inherited application code; their approved use is governed by the existing branding requirement and subsequent Q&A.
+- Existing production deployments, data, certificates and cluster identities remain protected under LOCK-005. Migration behavior and supported legacy versions are OPEN for explicit decisions.
+
+#### Required verification
+
+Before any 2.0 release, produce a first-party source provenance and dependency inventory, independently build the new application without any 1.x runtime artifacts, inspect the resulting image and process tree, and review the architecture for dependencies on legacy internal components. Run performance tests against later approved workloads and targets. A source audit or successful build alone does not establish feature parity or performance qualification. No implementation or verification is claimed here.
+
+### Q-002 — Primary application backend language
+
+Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+
+Which language/runtime should implement the new NPMi management backend, API, configuration orchestration and application services?
+
+- A — Go: compiled native executable, integrated concurrency and HTTP tooling; explicit resource and lifecycle management, with ecosystem choices for database drivers and other features.
+- B — Rust: compiled native executable and memory safety without garbage collection; stricter ownership model and typically more implementation complexity.
+- C — Node.js / TypeScript: mature web and asynchronous I/O ecosystem; requires a JavaScript runtime, with memory and concurrency behavior to qualify.
+- D — Python: mature automation and integration ecosystem; interpreter and dependency packaging, with worker/concurrency design to qualify.
+- E — Another language or explicitly specified combination.
+
+Technical insight (advice only): Go is a strong candidate for a compact network-service control plane, but language alone does not establish performance, security or reliability. The choice does not determine the proxy engine, UI framework, database, updater architecture or dependency policy.
+
+Acceptance criteria: pending the owner's decision and any stated exceptions.
+
+Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
