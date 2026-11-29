@@ -57,8 +57,8 @@ docker info >/dev/null
 test ! -e /opt/npm-improved
 install -d -m 0700 /opt/npm-improved
 cd /opt/npm-improved
-curl -fsSL https://raw.githubusercontent.com/gigabytegrove/npm-improved/v1.8.3/deploy/compose.yaml -o compose.yaml
-printf '%s\n' 'NPM_IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.8.3' 'ADMIN_PORT=81' > .env
+curl -fsSL https://raw.githubusercontent.com/gigabytegrove/npm-improved/v1.8.4/deploy/compose.yaml -o compose.yaml
+printf '%s\n' 'NPM_IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.8.4' 'ADMIN_PORT=81' > .env
 mkdir -p data letsencrypt
 docker compose pull
 docker compose up -d --no-build --wait --wait-timeout 240
@@ -69,7 +69,7 @@ Open `http://SERVER-IP:81` from a trusted network to complete setup. Install Doc
 
 ### Existing installations
 
-Do not run the fresh installation block over an existing NPMi deployment. The one-time transition from the legacy host updater is provided as a release asset and preserves the existing Compose deployment and persistent storage. Follow the transition instructions in the v1.8.3 release notes. After transition, use Settings → Update.
+Do not run the fresh installation block over an existing NPMi deployment. Legacy native-host installations upgrade to the compatibility release through Settings → Update, keeping their existing project and database. The native updater refreshes its verified host programs automatically. Embedded deployments retain their embedded updater. No manual production-host transition is required for this compatibility release.
 
 For existing database deployments and backup guidance, see [DOCKER.md](DOCKER.md).
 
@@ -543,7 +543,7 @@ The active integration branch is:
 develop
 ```
 
-A pre-built NPM Improved container image is not published yet. The supported deployment workflow is to build from this repository using the included Docker installer/Compose files.
+Pre-built AMD64 and ARM64 Docker images are published in GHCR. Use the documented Compose installation or Settings → Update for an existing installation.
 
 Do **not** use the upstream `jc21/nginx-proxy-manager` image when testing NPM Improved features. That image is the upstream project and does not contain NPM Improved changes.
 

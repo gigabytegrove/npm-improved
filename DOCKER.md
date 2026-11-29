@@ -101,11 +101,11 @@ Backups are retained under `/data/backups`. Copy disaster-recovery backups off t
 
 ## Updating
 
-NPM Improved v1.8.3 uses its embedded updater, supervised inside the application container. No NPMi host-installed systemd watcher, timer or updater executable is required. The standard deployment uses `/opt/npm-improved`, the Docker socket, host networking and persistent bind mounts.
+NPM Improved v1.8.4 supports both native-host and embedded updates. Existing native-host installations retain their existing project and verified host updater until a later managed transition. Fresh embedded deployments use `/opt/npm-improved`, the Docker socket, host networking and persistent bind mounts.
 
 Use **Settings → Update** for release updates, reinstall, restart and rollback. Update NPMX nodes sequentially and check each node's health before moving to the next.
 
-Existing legacy installations must use the one-time transition in the v1.8.3 release notes. This removes obsolete host-side NPMi resources only after the replacement is verified.
+Existing legacy installations use Settings → Update. The v1.8.4 bridge is accepted by the existing v1.8.2 updater and refreshes the native updater automatically from the verified release bundle. No manual migration is required for this release.
 
 ### CLI recovery
 
