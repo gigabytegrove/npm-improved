@@ -2,6 +2,32 @@
 # Local release qualification only. No GitHub Actions, no live proxy changes.
 set -Eeuo pipefail
 umask 077
+trap 'printf "FAILED publisher line %s: %s\\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+export PYTHONDONTWRITEBYTECODE=1
+# Python unit tests can leave untracked bytecode in the source checkout.
+# Allow only that generated artifact; reject every other dirty path.
+check_source_clean() {
+  python3 - "$1" <<'PY'
+import pathlib, subprocess, sys
+root = sys.argv[1]
+entries = subprocess.check_output(
+    ["git", "-C", root, "status", "--porcelain", "--untracked-files=all", "--no-renames", "-z"]
+).split(b"\0")
+bad = []
+for entry in filter(None, entries):
+    status, name = entry[:2], entry[3:]
+    path = pathlib.PurePosixPath(name.decode("utf-8", "surrogateescape"))
+    if (status == b"??" and path.parts[0] == "scripts"
+            and path.parent.name == "__pycache__" and path.suffix == ".pyc"):
+        print(f"Ignoring generated Python bytecode: {path}")
+    else:
+        bad.append(entry)
+if bad:
+    for entry in bad:
+        print(f"Unexpected checkout change in {root}: {entry!r}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
 REPO=gigabytegrove/npm-improved
 IMAGE=ghcr.io/gigabytegrove/npm-improved
 TAG=v1.8.2
@@ -16,10 +42,10 @@ if [[ "$SOURCE" != "$TOOLS" ]]; then
     case "$path" in scripts/release/*) ;; *) echo "Runtime source changed: $path" >&2; exit 1;; esac
   done < <(git -C "$TOOLS" diff --name-only "$PIN" HEAD)
 fi
-[[ -z $(git -C "$TOOLS" status --porcelain) ]]
+check_source_clean "$TOOLS"
 [[ $(id -u) == 0 && $(hostname -s) == dockeradm && $(uname -m) == x86_64 ]]
 [[ $(cat "$SOURCE/.version") == "${TAG#v}" ]]
-[[ -z $(git -C "$SOURCE" status --porcelain) ]]
+check_source_clean "$SOURCE"
 for cmd in gh git docker python3 sha256sum gzip flock awk; do command -v "$cmd" >/dev/null; done
 docker info >/dev/null
 gh auth status -h github.com >/dev/null
@@ -30,7 +56,7 @@ fi
 ROOT="${NPMI_BUILD_ROOT:-/root/npm-improved-build}"
 mkdir -p "$ROOT/cache/$BASE" "$ROOT/tmp"
 exec 9>"$ROOT/cache/.release.lock"
-flock -n 9
+flock -n 9 || { echo "Another release process owns $ROOT/cache/.release.lock" >&2; exit 1; }
 if [[ -n "${NPMI_RESUME_WORK:-}" ]]; then
   WORK="$(realpath -e "$NPMI_RESUME_WORK")"
   [[ "$WORK" == "$(realpath -e "$ROOT/tmp")"/npmi-182.* && -d "$WORK/dist" && -d "$WORK/candidate-oci" ]]
@@ -41,9 +67,10 @@ else
 fi
 mkdir -p "$WORK/dist" "$WORK/oci" "$WORK/logs"
 exec > >(tee -a "$WORK/logs/publisher.log") 2>&1
-trap 'echo "FAILED at line $LINENO; retained build: $WORK" >&2' ERR
+trap 'printf "FAILED publisher line %s: %s; retained build: %s\\n" "$LINENO" "$BASH_COMMAND" "$WORK" >&2' ERR
 echo "SOURCE=$PIN"
 echo "WORK=$WORK"
+export PYTHONPYCACHEPREFIX="$WORK/python-cache"
 cd "$SOURCE"
 python3 -m unittest discover -s scripts -p 'test_host_updater*.py' -v
 (cd scripts/ci && python3 -m unittest test_docker_release_to_oci.py -v)
