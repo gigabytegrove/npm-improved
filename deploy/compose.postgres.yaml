@@ -1,0 +1,61 @@
+name: npm-improved
+
+services:
+  app:
+    image: ${NPM_IMAGE:-ghcr.io/gigabytegrove/npm-improved:v1.8.2}
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      NPM_ADMIN_PORT: ${ADMIN_PORT:-81}
+      NPM_DOCKER_NETWORK_MODE: host
+      NPM_HOST_PROJECT_DIR: ${NPM_HOST_PROJECT_DIR:-}
+      NPM_NODE_HOSTNAME: ${NPM_NODE_HOSTNAME:-}
+      NPM_DEPLOYMENT_MODE: ${NPM_DEPLOYMENT_MODE:-postgres}
+      DISABLE_IPV6: ${DISABLE_IPV6:-false}
+      DB_POSTGRES_HOST: ${DB_POSTGRES_HOST:-127.0.0.1}
+      DB_POSTGRES_PORT: ${DB_POSTGRES_PORT:-5432}
+      DB_POSTGRES_NAME: ${POSTGRES_DB:-npm}
+      DB_POSTGRES_USER: ${POSTGRES_USER:-npm}
+      DB_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      NPM_BACKUP_PASSPHRASE: ${NPM_BACKUP_PASSPHRASE:-}
+      NPM_BACKUP_SCOPE: ${NPM_BACKUP_SCOPE:-disaster-recovery}
+      NPM_BACKUP_INTERVAL_HOURS: ${NPM_BACKUP_INTERVAL_HOURS:-24}
+      NPM_BACKUP_RETENTION: ${NPM_BACKUP_RETENTION:-7}
+    volumes:
+      - ./data:/data
+      - ./letsencrypt:/etc/letsencrypt
+      # Host identity, read-only: never use the Docker container hostname.
+      - /etc/hostname:/run/npm-improved/host-hostname:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/bin/check-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    stop_grace_period: 30s
+
+  db:
+    image: postgres:17
+    ports:
+      - "127.0.0.1:${DB_POSTGRES_PORT:-5432}:5432"
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-npm}
+      POSTGRES_USER: ${POSTGRES_USER:-npm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-npm} -d ${POSTGRES_DB:-npm}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s

@@ -24,7 +24,7 @@ func TestPolicyValidation(t *testing.T) {
   }
 }
 
-func TestRuleRenderingPreservesManagementAndDefaultDeny(t *testing.T) {
+func TestRuleRenderingRestrictsOnlyManagement(t *testing.T) {
   p := policy{SchemaVersion: 1, Mode: "forwarded", State: "active", ManagementPort: 81,
     ManagementNetworks: []string{"192.168.1.0/24"},
     Ports: []portRule{{Port: 39482, Protocol: "tcp"}, {Port: 39482, Protocol: "udp"}}}
@@ -35,12 +35,15 @@ func TestRuleRenderingPreservesManagementAndDefaultDeny(t *testing.T) {
     "ip saddr 192.168.1.0/24 tcp dport 81 accept",
     "tcp dport 39482 accept",
     "udp dport 39482 accept",
-    "counter drop",
+    "tcp dport 81 counter drop",
   }
   for _, part := range expected {
     if !strings.Contains(rules, part) { t.Errorf("missing rule: %s", part) }
   }
   if strings.Contains(rules, "flush ruleset") { t.Fatal("must never flush unrelated nftables rules") }
+  for _, rule := range strings.Split(rules, "\n") {
+    if strings.Contains(rule, " drop") && !strings.Contains(rule, "tcp dport 81 counter drop") { t.Fatalf("host-wide drop forbidden: %s", rule) }
+  }
 }
 
 func TestPendingActivationDeadline(t *testing.T) {

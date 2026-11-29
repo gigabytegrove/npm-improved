@@ -60,7 +60,7 @@ async function appStart() {
 			internalInstanceSync.initTimer();
 			internalDatabaseManager.initWatcher();
 
-			const server = app.listen(3000, () => {
+			const server = app.listen(3000, process.env.NPM_DOCKER_NETWORK_MODE === "host" ? "127.0.0.1" : "0.0.0.0", () => {
 				logger.info(`Backend PID ${process.pid} listening on port 3000 ...`);
 				// Upgrade persisted configs only after the management API is ready.
 				// Each changed file is validated and restored automatically on

@@ -11,14 +11,14 @@ services:
         BUILD_COMMIT: ${NPM_BUILD_COMMIT:-unknown}
         BUILD_DATE: ${NPM_BUILD_DATE:-unknown}
     restart: unless-stopped
-    ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${ADMIN_PORT:-81}:81"
-      - "${HTTPS_PORT:-443}:443"
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
     environment:
       TZ: ${TZ:-Etc/UTC}
       DB_SQLITE_FILE: /data/database.sqlite
-      NPM_ADMIN_PORT: "81"
+      NPM_ADMIN_PORT: ${ADMIN_PORT:-81}
+      NPM_DOCKER_NETWORK_MODE: host
       NPM_HOST_PROJECT_DIR: ${NPM_HOST_PROJECT_DIR:-}
       NPM_NODE_HOSTNAME: ${NPM_NODE_HOSTNAME:-}
       NPM_HOST_LAN_IP: ${NPM_HOST_LAN_IP:-}
@@ -42,27 +42,3 @@ services:
       retries: 12
       start_period: 30s
     stop_grace_period: 30s
-
-  firewall:
-    image: ${NPM_FIREWALL_IMAGE:-npm-improved-firewall:local}
-    build:
-      context: .
-      dockerfile: docker/firewall/Dockerfile
-    restart: unless-stopped
-    # NET_ADMIN applies only in the app network namespace, never the host.
-    network_mode: "service:app"
-    cap_drop:
-      - ALL
-    cap_add:
-      - NET_ADMIN
-    # Match the NPMi runtime group: no CAP_DAC_OVERRIDE required.
-    group_add:
-      - "${PGID:-1000}"
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    volumes:
-      - ./data/instance-security/firewall:/policy
-    depends_on:
-      app:
-        condition: service_started

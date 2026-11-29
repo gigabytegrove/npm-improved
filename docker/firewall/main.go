@@ -9,14 +9,17 @@ import (
   "net/netip"
   "os"
   "os/exec"
+  "os/signal"
+  "strconv"
+  "syscall"
   "sort"
   "strings"
   "time"
 )
 
 const (
-  policyFile = "/policy/policy.json"
-  statusFile = "/policy/status.json"
+  policyFile = "/data/instance-security/firewall/policy.json"
+  statusFile = "/data/instance-security/firewall/status.json"
   tableName = "npmi_instance"
 )
 
@@ -84,9 +87,6 @@ func desiredScript(p policy) string {
     "flush chain inet " + tableName + " incoming",
     "add rule inet " + tableName + " incoming iifname \"lo\" accept",
     "add rule inet " + tableName + " incoming ct state established,related accept",
-    "add rule inet " + tableName + " incoming ct state invalid drop",
-    "add rule inet " + tableName + " incoming meta l4proto ipv6-icmp accept",
-    "add rule inet " + tableName + " incoming ip protocol icmp accept",
   }
   networks := append([]string(nil), p.ManagementNetworks...)
   sort.Strings(networks)
@@ -106,7 +106,10 @@ func desiredScript(p policy) string {
     lines = append(lines, fmt.Sprintf("add rule inet %s incoming %s dport %d accept",
       tableName, port.Protocol, port.Port))
   }
-  lines = append(lines, "add rule inet "+tableName+" incoming counter drop")
+  // Host networking shares the host input hook. Never default-drop unrelated
+  // listeners (SSH, databases, or other applications). Only NPMi management
+  // ingress is denied here; public proxy/stream ports retain their allow rules.
+  lines = append(lines, fmt.Sprintf("add rule inet %s incoming tcp dport %d counter drop", tableName, p.ManagementPort))
   return strings.Join(lines, "\n") + "\n"
 }
 
@@ -193,17 +196,20 @@ func writeStatus(state, hash string, err error) {
   }
   data, marshalErr := json.MarshalIndent(status, "", "  ")
   if marshalErr != nil { return }
-  tmp := statusFile + ".tmp"
-  if writeErr := os.WriteFile(tmp, append(data, '\n'), 0644); writeErr != nil {
-    fmt.Fprintln(os.Stderr, "security status write failed:", writeErr)
-    return
-  }
-  if renameErr := os.Rename(tmp, statusFile); renameErr != nil {
+  tmp, writeErr := os.CreateTemp("/data/instance-security/firewall", ".status-")
+  if writeErr != nil { fmt.Fprintln(os.Stderr, "security status write failed:", writeErr); return }
+  defer os.Remove(tmp.Name())
+  _, writeErr = tmp.Write(append(data, '\n'))
+  if writeErr == nil { writeErr = tmp.Chmod(0644) }
+  closeErr := tmp.Close()
+  if writeErr != nil || closeErr != nil { fmt.Fprintln(os.Stderr, "security status write failed:", writeErr, closeErr); return }
+  if renameErr := os.Rename(tmp.Name(), statusFile); renameErr != nil {
     fmt.Fprintln(os.Stderr, "security status replace failed:", renameErr)
   }
 }
 
 func reconcile() {
+  if err := runNft("", "list", "tables"); err != nil { writeStatus("needs_attention", "", err); return }
   data, err := os.ReadFile(policyFile)
   if errors.Is(err, os.ErrNotExist) {
     cleanupErr := releasePolicy()
@@ -216,6 +222,12 @@ func reconcile() {
     writeStatus("needs_attention", "", errors.New("unable to parse policy")); return
   }
   if err := validatePolicy(p); err != nil { writeStatus("needs_attention", "", err); return }
+  admin := os.Getenv("NPM_ADMIN_PORT")
+  if admin == "" { admin = "81" }
+  port, portErr := strconv.Atoi(admin)
+  if portErr != nil || port < 1 || port > 65535 || p.ManagementPort != port {
+    writeStatus("needs_attention", "", errors.New("policy management port does not match the local listener")); return
+  }
   hashValue := sha256.Sum256(data)
   hash := hex.EncodeToString(hashValue[:])
   if p.ConfirmBy != "" {
@@ -240,8 +252,18 @@ func reconcile() {
 }
 
 func main() {
+  signals := make(chan os.Signal, 1)
+  signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
+  defer signal.Stop(signals)
+  ticker := time.NewTicker(5 * time.Second)
+  defer ticker.Stop()
   for {
     reconcile()
-    time.Sleep(5 * time.Second)
+    select {
+    case <-signals:
+      if err := releasePolicy(); err != nil { fmt.Fprintln(os.Stderr, "firewall cleanup:", err) }
+      return
+    case <-ticker.C:
+    }
   }
 }

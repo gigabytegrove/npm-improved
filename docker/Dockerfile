@@ -1,5 +1,13 @@
 ARG BASE_IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.4.0
 
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS firewall-builder
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY docker/firewall/main.go docker/firewall/main_test.go ./
+RUN CGO_ENABLED=0 go test main.go main_test.go \
+    && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/npm-firewall-agent main.go
+
 # Security runtime: use the upstream NGINX Open Source build containing the
 # 2026-10-14 fixes (and subsequent 1.31.8 fixes). The inherited NPMi v1.4
 # image contains OpenResty; overlaying application files alone cannot fix it.
@@ -52,15 +60,27 @@ RUN set -eux; \
 # inherited NGINX and Node.js binaries and rebuild the Go control plane.
 # Every distributed architecture must pass the runtime security assertions.
 
-FROM --platform=$BUILDPLATFORM ${BASE_IMAGE} AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:24.22.1-bookworm AS frontend-builder
+RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=development NODE_OPTIONS=--openssl-legacy-provider
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/yarn.lock ./
-RUN yarn install --frozen-lockfile
+RUN test "$(node -v)" = v24.22.1 && test "$(yarn --version)" = 1.22.22 && yarn install --frozen-lockfile --non-interactive --network-timeout 180000
 COPY frontend/ ./
-RUN yarn build
+ARG BUILD_VERSION
+RUN node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
+RUN yarn locale-compile && yarn vitest run src/pages/Settings/Firewall.test.ts src/modules/instanceFirewallVisibility.test.ts src/hooks/useReleaseChannel.test.tsx src/modules/copyText.test.ts && yarn build
 
 FROM ${BASE_IMAGE}
+# Fixed release baseline; do not use the preceding NPMi release as a base.
+ENV NPM_DOCKER_NETWORK_MODE=host
+COPY docker/rootfs/ /
+RUN rm -f /etc/nginx/conf.d/dev.conf /etc/nginx/conf.d/production.conf \
+    && apt-get update && apt-get install -y --no-install-recommends nftables \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod 0755 /etc/s6-overlay/s6-rc.d/firewall/run \
+    && command -v nft
+COPY --from=firewall-builder /out/npm-firewall-agent /usr/local/bin/npm-firewall-agent
 # The image's native privileged listener must be rebuilt with the same
 # patched Go standard library. Preserve the original bind capability.
 COPY --from=patched-controlplane /out/npm-improved-control-plane /usr/local/bin/npm-improved-control-plane
@@ -87,6 +107,8 @@ RUN set -eux; \
     printf '%s\n' 'load_module /usr/lib/nginx/modules/ngx_http_geoip2_module.so;' \
       'load_module /usr/lib/nginx/modules/ngx_stream_geoip2_module.so;' \
       > /etc/nginx/modules/20-geoip2.conf; \
+    setcap 'cap_net_bind_service=+ep' /usr/sbin/nginx; \
+    getcap /usr/sbin/nginx | grep -F cap_net_bind_service; \
     /usr/sbin/nginx -v 2>&1 | grep -F 'nginx/1.31.8'
 ARG BUILD_VERSION
 ARG BUILD_COMMIT
@@ -111,6 +133,7 @@ WORKDIR /app
 COPY backend/ /app/
 COPY --from=frontend-builder /build/frontend/dist/ /app/frontend/
 RUN yarn install --frozen-lockfile \
+    && node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");' \
     && yarn cache clean \
     && rm -f /usr/local/libexec/npm-improved/update-handoff.sh
 
@@ -118,4 +141,5 @@ LABEL org.opencontainers.image.title="NPM Improved" \
       org.opencontainers.image.version="${BUILD_VERSION}" \
       org.opencontainers.image.revision="${BUILD_COMMIT}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
-      org.opencontainers.image.source="https://github.com/gigabytegrove/npm-improved"
+      org.opencontainers.image.source="https://github.com/gigabytegrove/npm-improved" \
+      io.gigabytegrove.npmi.deployment="single-container-host"

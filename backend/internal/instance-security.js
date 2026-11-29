@@ -200,7 +200,7 @@ export async function getInstanceSecurityStatus() {
     liveRules: observedRules,
     liveRulesObservedAt: observedRules ? helper.checkedAt : null,
     desiredPolicy: readJSON(policyPath, null),
-    warning: "NPMi filters its Docker instance network namespace, not the router or other containers. Docker port publishing and router forwarding are independent.",
+    warning: "NPMi uses the host network and protects its management listener without changing unrelated host firewall rules. Router forwarding is independent.",
   };
 }
 
