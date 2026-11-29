@@ -922,19 +922,62 @@ Test successful saves for all subsequently approved NGINX-managed configuration 
 
 ### Q-016 — Core proxy object types and baseline feature coverage
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Retain all familiar proxy categories: HTTP/HTTPS reverse proxy hosts, redirection hosts, explicit 404 hosts, configurable default/catch-all site behavior, and TCP/UDP streams.
+- B — Consolidate 404 hosts and default-site behavior into routing rules.
+- C — Universal routing configuration interface.
+- D — Custom proxy configuration categories.
+
+Advice presented: preserve distinct, purpose-specific object types rather than force fundamentally different traffic types into a universal editor. Share underlying configuration generation, validation and activation logic. This is functional continuity, not adoption of the legacy code, database schema or UI design.
+
+#### Owner's verbatim answer
+
+> Q-016 — My decision: Retain all familiar proxy categories
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-008 | NPMi MUST provide a dedicated Proxy Hosts category for named HTTP and HTTPS reverse proxy services, routing requests to configured upstream applications. | Create, edit, enable, disable and delete proxy hosts; verify actual HTTP and HTTPS forwarding and correct hostname selection with representative upstreams. |
+| PRX-009 | NPMi MUST provide a dedicated Redirection Hosts category for redirecting designated HTTP/HTTPS host requests to configured destinations. | Exercise creation, modification, enable/disable and deletion; verify actual redirect responses and destination behavior according to the later approved redirect options. |
+| PRX-010 | NPMi MUST provide a dedicated 404 Hosts category for deliberately returning HTTP 404 responses for designated hostnames. | Configure explicit 404 hosts and verify matching requests receive 404 without forwarding to an upstream; verify lifecycle operations and nonmatching-host behavior. |
+| PRX-011 | NPMi MUST provide a dedicated Streams category supporting both TCP and UDP forwarding. Stream behavior MUST remain distinct from named HTTP routing and must honor the approved network mode and listener configuration. | Exercise real bidirectional TCP and UDP traffic, stream configuration changes and deletion, listener conflicts, and actual external reachability in applicable host/bridge modes. |
+| PRX-012 | NPMi MUST provide a dedicated configurable Default Site capability for HTTP requests not matching an explicitly configured HTTP host. Default behavior MUST be distinguishable from explicit 404 hosts. | Configure approved default-site behaviors and verify unmatched requests receive the selected response while matched hosts retain their intended behavior. Specific choices remain OPEN. |
+| PRX-013 | All approved object categories MUST provide purpose-appropriate configuration interfaces, validation and lifecycle management. Managed host and stream objects MUST support creation, editing, enabling, disabling and deletion; the default site MUST support configuration and applicable reset/change operations. | Inspect UI and API and execute each relevant lifecycle action, verifying actual runtime behavior. No particular navigation layout or form design is approved. |
+| PRX-014 | All traffic configuration categories MUST use the approved immediate validated Save and Apply workflow, preserve working configuration on failure, and maintain independent administration. Shared underlying implementation MUST NOT require users to manage a generalized universal routing editor instead of the approved distinct categories. | Verify PRX-001–007 for each category, including invalid configurations, collisions, failed activation and independent Admin access. Review common configuration engine and category-specific validation. |
+| PRX-015 | Migration from supported legacy NPM/NPMi deployments MUST preserve the behavior and relevant configuration of these approved categories. No category may be silently discarded or consolidated in a way that changes existing behavior. | Migrate representative legacy objects and compare configuration and traffic outcomes before and after. Exact supported versions, migration mapping and exceptions remain subject to later approval. |
+
+#### Scope, restrictions and operational implications
+
+- Options B and C are not approved. Explicit 404 hosts and Default Site must remain distinct user-facing capabilities; TCP/UDP streams must not be treated as ordinary HTTP reverse proxy hosts.
+- Preserve familiar functional categories, not legacy UI design, database structure or application code. The previously approved clean-sheet Go architecture, NGINX Open Source engine, hybrid UI and branding remain binding.
+- WebSockets, custom locations, advanced settings, access lists, load balancing, upstream failover, IPv4/IPv6, certificate behavior and other historical capabilities remain in the scope inventory and must be explicitly decided; they are not excluded by this decision.
+- Exact redirect codes and URI handling, wildcard hostname matching, conflict rules, TLS/SNI behavior, default-site options, stream publication, PROXY protocol and per-object security settings remain OPEN.
+- No application code, production configuration, release image or live node has been changed. No functional or runtime testing has been executed.
+
+#### Required verification
+
+Qualify every approved category and its applicable lifecycle operations with actual traffic, including matching and nonmatching HTTP hostnames, HTTP/HTTPS reverse proxy requests, redirect responses, explicit 404 responses, configurable default-site behavior, and bidirectional TCP/UDP streams. Test conflicting listener/host definitions and failed activation without losing last known-good state. Exercise legacy migration once its contract is approved and verify observed behavior rather than only checking generated configuration. Verify applicable network modes and supported platforms. Record test evidence and explicitly approved exceptions.
+
+### Q-017 — HTTP/HTTPS proxy host configuration scope
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Which primary traffic configuration objects must NPMi 2.0 provide as its baseline proxy functionality?
+How extensive should the standard Proxy Host editor and its underlying HTTP/HTTPS proxy capabilities be?
 
-- A — Retain the complete familiar NPM/NPMi core object set: HTTP/HTTPS reverse proxy hosts, redirection hosts, explicit 404 hosts, configurable default/catch-all site behavior, and TCP and UDP streams. Include enabled/disabled state and appropriate management, validation and lifecycle actions for each type. Preserve the functional distinction between named HTTP hosts and Layer 4 streams. Detailed per-object capabilities remain separate decisions.
-- B — Retain HTTP/HTTPS reverse proxy hosts, redirection hosts and TCP/UDP streams, but consolidate explicit 404 hosts and default/catch-all behavior into general HTTP routing rules; existing legacy configuration must remain migratable without loss of behavior.
-- C — Use a single generalized routing interface for all traffic types while preserving all baseline HTTP/HTTPS, redirect, 404/default and TCP/UDP capabilities. The specific UI and data model would require separate approval.
-- D — Another explicitly specified baseline proxy object policy.
+- A — Familiar baseline: configurable domain names, upstream scheme/address/port, WebSocket support, HTTP-to-HTTPS redirect, certificate selection, access-list association, custom locations, and the familiar security/caching toggles where their actual behavior is documented and qualified. Advanced configuration is addressed separately.
+- B — Expanded structured controls in addition to A: configurable upstream Host header and TLS/SNI behavior, request/response header manipulation, connection/read/send timeouts, request body size limits, request/response buffering, upstream HTTP version, and configurable client-address forwarding with an explicit trust policy. Expose common options through validated fields rather than requiring manual NGINX directives. Keep ordinary host creation straightforward with defaults and put detailed options in an advanced area. Exact field defaults, validation, trust rules and per-location inheritance remain OPEN.
+- C — Minimal structured host editor with domain, upstream scheme/address/port and certificate selection; additional familiar and advanced capabilities would rely on separately approved raw configuration facilities or later explicit feature additions.
+- D — Another explicitly specified proxy host capability scope.
 
-Advice only: A is recommended. Keep familiar object categories and their purpose-specific configuration behavior, rather than collapsing fundamentally different traffic types into a generic editor. A single first-party backend validation and activation architecture can still support all categories without duplicating core logic. This is a functional scope proposal, not approval of the old NPM UI, database schema or implementation. No feature removal, migration exception, exact menu structure, form design or additional object type is approved by this advice.
+Advice only: B is recommended because ordinary proxy hosts can stay easy to configure while common production requirements can be expressed using validated structured controls rather than raw NGINX snippets. This can reduce operator mistakes and improve configuration portability. It requires a clear distinction between default behavior and explicit overrides, safe client-address trust handling, and actual upstream TLS verification semantics. No raw NGINX configuration mechanism, arbitrary directive support, exact UI tabs, default values, new dependencies, or load-balancing design is approved by this advice. Detailed certificate management, custom-location behavior, caching, security filtering, advanced configuration, load balancing/failover, and access policies remain separate decisions.
 
-The historical feature inventory additionally includes WebSockets, custom locations, advanced NGINX settings, access lists, IPv4/IPv6, upstream load balancing and failover. Their detailed requirements will be addressed separately and are not excluded by any option merely because they are not primary object types. Certificate management, stream listener publication, default-site response choices, proxy protocol handling, host conflict rules, and security policies also remain OPEN. Q-015 immediate validated Save and Apply applies to all subsequently approved configuration objects.
-
-Acceptance criteria: pending explicit owner choice; qualify every approved object type and lifecycle action, actual HTTP/HTTPS/TCP/UDP behavior as applicable, invalid configuration handling, independent administration, and migration coverage. No implementation is authorized by this question.
+Acceptance criteria: pending explicit owner choice. Qualify actual HTTP/HTTPS forwarding and each approved structured control, including representative WebSocket connections, request/response behavior, invalid combinations, upstream TLS identity verification, source-header spoofing resistance and immediate validated Save and Apply. Do not claim feature coverage merely from rendered NGINX directives.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
