@@ -135,6 +135,9 @@ def convert(assets, output, tag, arches=("amd64", "arm64")):
         diff_ids = (config.get("rootfs") or {}).get("diff_ids", [])
         if len(diff_ids) != len(record["Layers"]):
             raise ValueError("Docker image layer count does not match rootfs.diff_ids")
+        # Leave ample room for writable layers and subsequent builds on overlay2.
+        if len(diff_ids) > 100:
+            raise ValueError(f"Image has {len(diff_ids)} filesystem layers; maximum release budget is 100. Rebuild from a bounded runtime base.")
         layer_diff_ids = dict(zip(record["Layers"], diff_ids))
         members = {}
         count = total = 0
