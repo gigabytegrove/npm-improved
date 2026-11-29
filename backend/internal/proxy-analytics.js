@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 import { configureAnalyticsStorage, createRetentionMaintenance } from "./analytics-storage.js";
 import { parseAnalyticsEvent } from "../lib/proxy-analytics.js";
 import { global as logger } from "../logger.js";
+import { createAnalyticsPoll } from "./analytics-poll.js";
 
 // Metrics are node-local. NPMX must not replicate raw events or this database.
 const ANALYTICS_DIR = process.env.NPM_ANALYTICS_LOG_DIR || "/data/logs";
@@ -27,6 +28,7 @@ export function analyticsSourceId(filename) {
 let database = null;
 let timer = null;
 let busy = false;
+const pollHttpFiles = createAnalyticsPoll(1500);
 const maintainHttp = createRetentionMaintenance([
   {table:"analytics_event", column:"occurred_at", days:RAW_DAYS},
   {table:"analytics_hour", column:"bucket", days:ROLLUP_DAYS},
@@ -155,7 +157,7 @@ function getDb() {
 export const getAnalyticsDatabase = () => getDb();
 export const getAnalyticsRetention = () => ({ rawDays: RAW_DAYS, rollupDays: ROLLUP_DAYS });
 
-function processFile(fileName, hostId, deadline) {
+function processFile(fileName, hostId) {
   const filename = path.join(ANALYTICS_DIR, fileName);
   const stat = fs.statSync(filename);
   if (!stat.isFile()) return 0;
@@ -164,7 +166,7 @@ function processFile(fileName, hostId, deadline) {
   const prior = db.prepare("SELECT position FROM analytics_cursor WHERE inode_key=?").get(inodeKey);
   let start = prior?.position || 0;
   if (stat.size < start) start = 0; // copytruncate
-  if (start >= stat.size || Date.now() > deadline) return 0;
+  if (start >= stat.size) return 0;
   const length = Math.min(MAX_CHUNK, stat.size - start);
   const buffer = Buffer.allocUnsafe(length);
   const fd = fs.openSync(filename, "r");
@@ -272,19 +274,18 @@ export function ingestAnalyticsLogs() {
   busy = true;
   try {
     if (!fs.existsSync(ANALYTICS_DIR)) return 0;
-    let processed = 0;
-    const deadline = Date.now() + 1500;
-    // Process rotated uncompressed logs before active logs; deduplicate by inode.
+    // Initialize storage before timing file processing. The first file always
+    // gets one bounded chunk; subsequent polls resume at the next file.
+    const db = getDb();
     const names = fs.readdirSync(ANALYTICS_DIR).filter((name) => LOG_PATTERN.test(name))
-      .sort((a, b) => Number(b.endsWith(".1")) - Number(a.endsWith(".1")));
-    for (const name of names) {
-      if (Date.now() > deadline) break;
+      .sort((a, b) => Number(b.endsWith(".1")) - Number(a.endsWith(".1")) || a.localeCompare(b));
+    const processed = pollHttpFiles(names, (name) => {
       const hostId = analyticsSourceId(name);
-      if (hostId === null) continue;
-      try { processed += processFile(name, hostId, deadline); }
-      catch (error) { logger.warn(`Analytics ingestion skipped ${name}: ${error.message}`); }
-    }
-    maintainHttp(getDb());
+      if (hostId === null) return 0;
+      try { return processFile(name, hostId); }
+      catch (error) { logger.warn(`Analytics ingestion skipped ${name}: ${error.message}`); return 0; }
+    });
+    maintainHttp(db);
     return processed;
   } finally {
     busy = false;

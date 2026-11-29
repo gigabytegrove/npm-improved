@@ -30,7 +30,10 @@ test("host traffic intelligence is scoped, evidence-based and never labels all c
       row(1, "/home", 200, "Mozilla/5.0 Chrome/124.0", "198.51.100.22"));
     fs.writeFileSync(path.join(process.env.NPM_ANALYTICS_LOG_DIR, "proxy-host-2_analytics.log"),
       row(2, "/private", 404, "YandexBot/3.0", "203.0.113.10"));
-    assert.equal(collector.ingestAnalyticsLogs(), 4);
+    let collected = 0;
+    for (let pass = 0; pass < 12 && collected < 4; pass++) collected += collector.ingestAnalyticsLogs();
+    assert.equal(collected, 4, "Both hosts must be ingested across bounded polls");
+    assert.equal(collector.ingestAnalyticsLogs(), 0);
     const report = getHostTrafficIntelligence(1, 5);
     assert.equal(report.scope, "local-node");
     assert.equal(report.requests, 3);

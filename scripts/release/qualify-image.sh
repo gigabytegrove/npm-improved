@@ -8,18 +8,8 @@ npmi_qualify_oci() (
   local ctx
   ctx=$(mktemp -d "$work/qualify.XXXXXXXX")
   trap 'rm -rf -- "$ctx"' EXIT
-  printf 'FROM npmi_candidate\n' > "$ctx/Dockerfile"
-  if [[ "$mode" == release ]]; then
-    # The qualification fixture is copied only into the disposable test stage.
-    # The archived release image and its source revision remain unchanged.
-    if [[ ! -s "${NPMI_QUALIFICATION_TEST:-}" ]]; then
-      echo 'Missing corrected Node Analytics qualification fixture' >&2
-      return 1
-    fi
-    cp -- "$NPMI_QUALIFICATION_TEST" "$ctx/node-analytics.test.js" || return 1
-    printf 'COPY node-analytics.test.js /app/test/node-analytics.test.js\n' >> "$ctx/Dockerfile"
-  fi
-  cat >> "$ctx/Dockerfile" <<'DOCKERFILE'
+  cat > "$ctx/Dockerfile" <<'DOCKERFILE'
+FROM npmi_candidate
 ARG EXPECTED_ARCH
 ARG EXPECTED_VERSION
 ARG CHECK_MODE

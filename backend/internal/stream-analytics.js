@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getAnalyticsDatabase, getAnalyticsRetention } from "./proxy-analytics.js";
 import { global as logger } from "../logger.js";
+import { createAnalyticsPoll } from "./analytics-poll.js";
 import { createRetentionMaintenance } from "./analytics-storage.js";
 
 // Stream sessions are not HTTP requests. Count them separately to avoid
@@ -12,6 +13,7 @@ const CHUNK = 512 * 1024;
 let initialized = false;
 let timer = null;
 let busy = false;
+const pollStreamFiles = createAnalyticsPoll(1000);
 const maintainStreams = createRetentionMaintenance([
   {table:"analytics_stream_event",column:"occurred_at",days:getAnalyticsRetention().rawDays},
   {table:"analytics_stream_hour",column:"bucket",days:getAnalyticsRetention().rollupDays},
@@ -132,18 +134,16 @@ export function ingestStreamLogs() {
   if (busy || process.env.NPM_ANALYTICS_ENABLED === "false" || !fs.existsSync(ROOT)) return 0;
   busy = true;
   try {
-    let count = 0;
-    const deadline = Date.now() + 1000;
+    const connection = db();
     const files = fs.readdirSync(ROOT).filter((file) => SOURCE.test(file))
-      .sort((a,b)=> Number(b.endsWith(".1"))-Number(a.endsWith(".1")));
-    for(const file of files) {
-      if(Date.now()>deadline) break;
+      .sort((a,b)=> Number(b.endsWith(".1"))-Number(a.endsWith(".1")) || a.localeCompare(b));
+    const count = pollStreamFiles(files, (file) => {
       const id=streamSourceId(file);
-      if(id===null) continue;
-      try { count+=ingestFile(file,id); }
-      catch(error) { logger.warn(`Stream analytics ingestion skipped ${file}: ${error.message}`); }
-    }
-    maintainStreams(db());
+      if(id===null) return 0;
+      try { return ingestFile(file,id); }
+      catch(error) { logger.warn(`Stream analytics ingestion skipped ${file}: ${error.message}`); return 0; }
+    });
+    maintainStreams(connection);
     return count;
   } finally {busy=false;}
 }

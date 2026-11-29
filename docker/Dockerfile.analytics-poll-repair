@@ -1,0 +1,10 @@
+# Verified previous 1.8.1 candidate of the same architecture and version.
+# No frontend, dependencies or binaries are rebuilt for an existing candidate.
+FROM npmi_candidate
+ARG BUILD_COMMIT
+ARG BUILD_DATE
+ENV NPM_BUILD_COMMIT="${BUILD_COMMIT}" NPM_BUILD_DATE="${BUILD_DATE}"
+WORKDIR /app
+COPY backend/internal/analytics-poll.js backend/internal/proxy-analytics.js backend/internal/stream-analytics.js /app/internal/
+COPY backend/test/analytics-poll.test.js backend/test/node-analytics.test.js backend/test/proxy-analytics-ingestion.test.js backend/test/host-traffic-intelligence.test.js backend/test/node-stream-analytics.test.js /app/test/
+LABEL org.opencontainers.image.revision="${BUILD_COMMIT}" org.opencontainers.image.created="${BUILD_DATE}"

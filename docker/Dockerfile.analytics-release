@@ -15,7 +15,7 @@ WORKDIR /app
 COPY backend/ /app/
 RUN set -eux; \
     test "$(node -p 'process.versions.node')" = 24.22.1; \
-    for file in internal/analytics-storage.js internal/analytics-worker.js internal/analytics-executor.js internal/proxy-analytics.js internal/node-analytics.js internal/stream-analytics.js routes/analytics.js routes/nginx/proxy_hosts.js index.js; do node --check "$file"; done; \
+    for file in internal/analytics-poll.js internal/analytics-storage.js internal/analytics-worker.js internal/analytics-executor.js internal/proxy-analytics.js internal/node-analytics.js internal/stream-analytics.js routes/analytics.js routes/nginx/proxy_hosts.js index.js; do node --check "$file"; done; \
     node --test test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/release-versions.test.js test/update-channels.test.js; \
     printf '%s\n' qualified >/tmp/npmi-analytics-qualified
 ARG BUILD_VERSION

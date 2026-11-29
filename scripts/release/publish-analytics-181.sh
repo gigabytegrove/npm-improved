@@ -85,8 +85,6 @@ source "$TOOLS/scripts/release/select-builder.sh"
 bash "$TOOLS/scripts/release/test-select-builder.sh"
 source "$TOOLS/scripts/release/qualify-image.sh"
 bash "$TOOLS/scripts/release/test-qualify-image.sh"
-export NPMI_QUALIFICATION_TEST="$TOOLS/backend/test/node-analytics.test.js"
-test -s "$NPMI_QUALIFICATION_TEST"
 BUILDER="$(select_npmi_builder "$WORK")"
 echo "Selected builder: $BUILDER"
 docker buildx inspect "$BUILDER" --bootstrap
@@ -112,9 +110,9 @@ validate_app() {
      "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$app")" == "$version" ]]
 }
 verify_archive() {
-  local archive="$1" tag="$2" arch="$3"
+  local archive="$1" tag="$2" arch="$3" revision="${4:-$PIN}"
   gzip -t "$archive" || return 1
-  python3 - "$archive" "$APP_REPO:$tag" "$FW_REPO:$tag" "$arch" "$PIN" "${tag#v}" <<'PY'
+  python3 - "$archive" "$APP_REPO:$tag" "$FW_REPO:$tag" "$arch" "$revision" "${tag#v}" <<'PY'
 import json, sys, tarfile
 file, app, fw, arch, revision, version = sys.argv[1:]
 with tarfile.open(file, "r:gz") as tar:
@@ -172,6 +170,27 @@ package_local() {
   fi
   docker image rm "$app"
 }
+# Retain old archives as immutable bases for a backend-only repair. Only the
+# known previous revision is accepted; unrelated or corrupt files stop release.
+PRIOR_PIN=02964b90e4a73fe572ecf681f216239ec932e2b3
+PRIOR_DIST="$WORK/previous-${PRIOR_PIN:0:8}"
+mkdir -p "$PRIOR_DIST"
+for ARCH in amd64 arm64; do
+  for TAG in "${TAGS[@]}"; do
+    ARCHIVE="$WORK/dist/npm-improved-$TAG-linux-$ARCH.tar.gz"
+    OLD="$PRIOR_DIST/$(basename "$ARCHIVE")"
+    if [[ -f "$ARCHIVE" ]] && ! verify_archive "$ARCHIVE" "$TAG" "$ARCH" "$PIN" >/dev/null 2>&1; then
+      verify_archive "$ARCHIVE" "$TAG" "$ARCH" "$PRIOR_PIN"
+      if [[ -e "$OLD" ]]; then
+        cmp "$ARCHIVE" "$OLD"
+        rm -- "$ARCHIVE"
+      else
+        mv -- "$ARCHIVE" "$OLD"
+      fi
+      echo "Preserved previous revision: $OLD"
+    fi
+  done
+done
 # Preserve a successfully built image stranded by the earlier docker run failure,
 # before another architecture could overwrite its local tag.
 for TAG in "${TAGS[@]}"; do
@@ -194,13 +213,38 @@ for ARCH in arm64 amd64; do
       verify_archive "$ARCHIVE" "$TAG" "$ARCH"
     else
       ensure_firewall "$ARCH"
-      echo "=== Build $TAG linux/$ARCH ==="
-      docker buildx build --builder "$BUILDER" --progress plain --pull=false \
-        --platform "linux/$ARCH" \
-        --build-context "npmi_host_base=oci-layout://$WORK/oci:amd64" \
-        --build-context "npmi_target_base=oci-layout://$WORK/oci:$ARCH" \
-        --build-arg "BUILD_VERSION=$VERSION" --build-arg "BUILD_COMMIT=$PIN" --build-arg "BUILD_DATE=$DATE" \
-        -f "$SOURCE/docker/Dockerfile.analytics-release" -t "$APP" --load "$SOURCE"
+      OLD="$PRIOR_DIST/npm-improved-$TAG-linux-$ARCH.tar.gz"
+      if [[ -f "$OLD" ]]; then
+        verify_archive "$OLD" "$TAG" "$ARCH" "$PRIOR_PIN"
+        (
+          set -Eeuo pipefail
+          REPAIR_OCI=$(mktemp -d "$WORK/repair.XXXXXXXX")
+          trap 'rm -rf -- "$REPAIR_OCI"' EXIT
+          python3 - "$TOOLS/scripts/ci/docker-release-to-oci.py" "$PRIOR_DIST" "$REPAIR_OCI" "$TAG" "$ARCH" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+script, assets, output, tag, arch = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("oci_converter", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.convert(Path(assets), Path(output), tag, (arch,))
+PY
+          echo "=== Overlay collector repair on verified $TAG linux/$ARCH ==="
+          docker buildx build --builder "$BUILDER" --progress plain --pull=false \
+            --platform "linux/$ARCH" \
+            --build-context "npmi_candidate=oci-layout://$REPAIR_OCI:$ARCH" \
+            --build-arg "BUILD_COMMIT=$PIN" --build-arg "BUILD_DATE=$DATE" \
+            -f "$SOURCE/docker/Dockerfile.analytics-poll-repair" -t "$APP" --load "$SOURCE"
+        )
+      else
+        echo "=== Build $TAG linux/$ARCH ==="
+        docker buildx build --builder "$BUILDER" --progress plain --pull=false \
+          --platform "linux/$ARCH" \
+          --build-context "npmi_host_base=oci-layout://$WORK/oci:amd64" \
+          --build-context "npmi_target_base=oci-layout://$WORK/oci:$ARCH" \
+          --build-arg "BUILD_VERSION=$VERSION" --build-arg "BUILD_COMMIT=$PIN" --build-arg "BUILD_DATE=$DATE" \
+          -f "$SOURCE/docker/Dockerfile.analytics-release" -t "$APP" --load "$SOURCE"
+      fi
       package_local "$TAG" "$ARCH"
     fi
     # Qualify the exact saved application image, not a rebuilt approximation.

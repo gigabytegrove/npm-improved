@@ -50,7 +50,9 @@ test("incremental ingestion, partial lines, rotated files, retention and analyti
     // Nginx log rotation: same inode at new name, new active inode.
     fs.renameSync(active, active + ".1");
     fs.writeFileSync(active, payload(503, 200) + "\n");
-    assert.equal(analytics.ingestAnalyticsLogs(), 1);
+    let rotatedCount = 0;
+    for (let pass = 0; pass < 12 && rotatedCount < 1; pass++) rotatedCount += analytics.ingestAnalyticsLogs();
+    assert.equal(rotatedCount, 1, "Rotated and active logs must make progress across bounded polls");
     assert.equal(analytics.ingestAnalyticsLogs(), 0);
     assert.equal(analytics.getHostAnalytics(5, 24).requests, 3);
     assert.equal(analytics.getHostAnalytics(5, 24).status["5xx"], 1);

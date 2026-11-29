@@ -29,7 +29,10 @@ test("stream collector separates TCP/UDP sessions, handles rotation and ignores 
     assert.equal(report.bytes_received,400);
     fs.renameSync(filename,filename+".1");
     fs.writeFileSync(filename,event("UDP",20,30));
-    assert.equal(source.ingestStreamLogs(),1);
+    let collected=0;
+    for(let pass=0;pass<12 && collected<1;pass++) collected+=source.ingestStreamLogs();
+    assert.equal(collected,1,"Rotated and active stream logs must make progress");
+    assert.equal(source.ingestStreamLogs(),0);
     report=source.getNodeStreamAnalytics(24);
     assert.equal(report.sessions,2);
     assert.equal(report.udp,1);
