@@ -1,3 +1,4 @@
+import { releasePlatform } from "../lib/release-platform.js";
 import fs from "node:fs";
 import { getDatabaseRuntime } from "../lib/config.js";
 import path from "node:path";
@@ -401,7 +402,7 @@ const alignPairedNodeVersion = async (peerVersion) => {
 	} catch (err) {
 		return { queued: false, reason: "Could not verify the target release on GitHub: " + (err.message || String(err)) };
 	}
-	const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : null;
+	const arch = releasePlatform();
 	const asset = arch && "npm-improved-" + target.tag + "-linux-" + arch + ".tar.gz";
 	if (release.tag_name !== target.tag || release.draft ||
 		Boolean(release.prerelease) !== (channel !== "stable") ||

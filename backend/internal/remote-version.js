@@ -1,3 +1,4 @@
+import { releasePlatform } from "../lib/release-platform.js";
 import https from "node:https";
 import { ProxyAgent } from "proxy-agent";
 import { debug, remoteVersion as logger } from "../logger.js";
@@ -8,7 +9,7 @@ const RELEASE_REQUEST_TIMEOUT_MS = 8_000;
 const MAX_RELEASE_RESPONSE_BYTES = 1024 * 1024;
 const VERSION_URL = "https://api.github.com/repos/gigabytegrove/npm-improved/releases/latest";
 const RELEASE_LIST_URL = "https://api.github.com/repos/gigabytegrove/npm-improved/releases?per_page=30";
-const targetArch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : null;
+const targetArch = releasePlatform();
 const imageAssetFor = (version) =>
     targetArch && version ? `npm-improved-${version}-linux-${targetArch}.tar.gz` : null;
 const releaseSupportsHost = (release) => {

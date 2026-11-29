@@ -388,7 +388,7 @@ func(o *runtimeOps) FinishRollback(ctx context.Context,tx transaction)error{
 		return o.Save(tx)
 	}
 	state:="failed";message:="Update failed; the running application was retained."
-	if tx.QuiesceStarted||tx.CandidateMayExist||tx.Phase==phaseRollback{
+	if tx.QuiesceStarted||tx.CandidateMayExist{
 		state="rolled_back";message="Previous application restored and verified."
 	}
 	if err:=writeStatus(tx,state,message,tx.Failure);err!=nil{return err}
@@ -470,7 +470,7 @@ func tick()error{
 	}
 	writeReady(true,"")
 	var r updateRequest
-	if err=readJSONFile(requestPath,&r,false);errors.Is(err,os.ErrNotExist){return nil}else if err!=nil{return err}
+	if err=readJSONFile(requestPath,&r,false);errors.Is(err,os.ErrNotExist){return nil}else if err!=nil{logStatus(transaction{},"failed","Invalid embedded update request.",err.Error());return removeIfExists(requestPath)}
 	lock,err:=takeLock();if errors.Is(err,syscall.EWOULDBLOCK){return nil};if err!=nil{return err};defer lock.Close()
 	tx,err=loadJournal();if err!=nil||tx!=nil{return err}
 	t,err:=newTransactionFromRequest(self,r)

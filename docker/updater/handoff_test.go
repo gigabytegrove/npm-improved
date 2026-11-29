@@ -53,7 +53,7 @@ func TestFailedStartRestoresBeforeResumingOld(t *testing.T) {
 	f := &fakeHandoff{fail:"start"}
 	tx := newTransaction()
 	if err := executeHandoff(context.Background(),f,&tx); err == nil { t.Fatal("failure not reported") }
-	want := []string{"save:rollback","remove-new","restore","resume-old","verify-old","finish-rollback"}
+	want := []string{"save:rollback","remove-new","restore","save:rollback","resume-old","verify-old","finish-rollback"}
 	if !reflect.DeepEqual(f.calls[len(f.calls)-len(want):],want) { t.Fatal(f.calls) }
 }
 func TestLostCreateResponseStillRemovesCandidate(t *testing.T) {
@@ -61,7 +61,7 @@ func TestLostCreateResponseStillRemovesCandidate(t *testing.T) {
 	tx := newTransaction()
 	if err := executeHandoff(context.Background(),f,&tx); err == nil { t.Fatal("failure not reported") }
 	if tx.Incoming != "" || !tx.CandidateMayExist || !tx.SnapshotReady { t.Fatal(tx) }
-	want := []string{"save:rollback","remove-new","restore","resume-old","verify-old","finish-rollback"}
+	want := []string{"save:rollback","remove-new","restore","save:rollback","resume-old","verify-old","finish-rollback"}
 	if !reflect.DeepEqual(f.calls[len(f.calls)-len(want):],want) { t.Fatal(f.calls) }
 }
 func TestDownloadFailureDoesNotTouchPersistentState(t *testing.T) {
@@ -103,4 +103,17 @@ func TestCommitDurabilityFailureDoesNotBlindlyRollback(t *testing.T) {
 	if err:=executeHandoff(context.Background(),f,&tx); err==nil { t.Fatal("commit failure not reported") }
 	if f.durable.Phase!=phaseCandidate { t.Fatal(f.durable) }
 	for _,call:=range f.calls { if call=="remove-new" || call=="restore" { t.Fatal(f.calls) } }
+}
+
+func TestRestoredRollbackDoesNotOverwriteResumedData(t *testing.T) {
+ f:= &fakeHandoff{}
+ tx:=newTransaction()
+ tx.Phase=phaseRollback
+ tx.CandidateMayExist=true
+ tx.SnapshotReady=true
+ tx.Restored=true
+ tx.QuiesceStarted=true
+ if err:=recoverHandoff(context.Background(),f,&tx,"old");err!=nil{t.Fatal(err)}
+ want:=[]string{"save:rollback","resume-old","verify-old","finish-rollback"}
+ if !reflect.DeepEqual(f.calls,want){t.Fatal(f.calls)}
 }

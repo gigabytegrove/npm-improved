@@ -8,7 +8,7 @@ import {
 	IconShieldLock,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Alert, Modal, ProgressBar } from "react-bootstrap";
 import ReactMarkdown from "react-markdown";
 import {
@@ -81,7 +81,6 @@ const badgeClass = (state?: string) => {
 type AuthAction = "update" | "reinstall" | "rollback" | "restart";
 
 export default function Update() {
-	const initialStatusLoad = useRef(true);
 	const [releaseChannel, setReleaseChannel] = useReleaseChannel();
 	const {
 		data,
@@ -90,12 +89,7 @@ export default function Update() {
 		refetch,
 	} = useQuery({
 		queryKey: ["update-manager", releaseChannel],
-		queryFn: async () => {
-			const clearFailed = initialStatusLoad.current;
-			const result = await getUpdateManager(false, clearFailed, releaseChannel);
-			initialStatusLoad.current = false;
-			return result;
-		},
+		queryFn: () => getUpdateManager(false, false, releaseChannel),
 		refetchInterval: 3000,
 		retry: true,
 	});
@@ -111,15 +105,10 @@ export default function Update() {
 	const installableUpdate = updateAvailable && data?.release?.platformAvailable === true &&
 		(releaseChannel === "stable" || Boolean(data?.capabilities?.hostUpdaterPrereleaseSupport));
 	const updaterReady = Boolean(data?.capabilities?.enabled);
-	const reinstallHostReady = Boolean(
-		data?.capabilities?.hostUpdaterAutomaticMaintenance &&
-		data?.capabilities?.hostUpdaterVersion === data?.release?.latest?.replace(/^v/, ""),
-	);
-	const canReinstall = releaseChannel === "stable" && updaterReady && reinstallHostReady && Boolean(data?.release?.latest) && !data?.releaseError && (data?.release?.latest === data?.release?.current || installableUpdate);
+	const canReinstall = releaseChannel === "stable" && updaterReady && Boolean(data?.release?.latest) && !data?.releaseError && (data?.release?.latest === data?.release?.current || installableUpdate);
 	const rolling = Boolean(data?.coordination?.instanceSyncEnabled);
 	const canRollback = Boolean(data?.status?.previousImage);
 	const progress = UPDATE_PROGRESS[data?.status?.state || "idle"] ?? 0;
-	const prereleaseHostRefreshPending = releaseChannel !== "stable" && updaterReady && !data?.capabilities?.hostUpdaterPrereleaseSupport;
 
 	const published = useMemo(() => {
 		if (!data?.release?.publishedAt) return null;
@@ -231,11 +220,7 @@ export default function Update() {
 					<option value="beta">Beta — pre-release testing</option>
 					<option value="alpha">Alpha / RC — experimental</option>
 				</select>
-				{prereleaseHostRefreshPending && data?.release?.latest ? (
-					<span className="text-secondary small" role="status">
-						Native updater synchronization is pending. The existing host service refreshes automatically after stable updates.
-					</span>
-				) : null}
+				
 			</div>
 			{error ? <Alert variant="danger">{error.message}</Alert> : null}
 			{data?.releaseError ? <Alert variant="warning">GitHub release check unavailable: {data.releaseError}. Local updater progress and recovery controls remain available.</Alert> : null}
@@ -324,31 +309,18 @@ export default function Update() {
 					</div>
 				</Alert>
 			) : null}
-			{!updaterReady ? (
+			{!updaterReady && !active ? (
 				<Alert variant="warning">
 					<strong>Automatic updates are not ready on this deployment.</strong>
 					<div className="mt-1">
 						{data?.capabilities?.reason ||
-							"Run the current NPM Improved Docker installer once to enable native host-based updates."}
+							"The embedded updater has not reported readiness."}
 					</div>
 				</Alert>
 			) : null}
 
-			{updaterReady && !data?.capabilities?.hostUpdaterAutomaticMaintenance ? (
-				<details className="text-secondary small mb-3">
-					<summary>Host updater maintenance is not yet enabled</summary>
-					<p className="mt-2 mb-0">
-						The native updater will attempt its automatic maintenance cycle after the next stable update.
-						Application traffic is unaffected.
-					</p>
-				</details>
-			) : null}
-			{data?.capabilities?.hostUpdaterMaintenanceState === "retry_scheduled" ? (
-				<details className="text-secondary small mb-3">
-					<summary>Native updater maintenance: retry scheduled</summary>
-					<p className="mt-2 mb-0">{data.capabilities.hostUpdaterMaintenanceSummary || "Routine updater housekeeping will retry automatically. NPM Improved remains available."}</p>
-				</details>
-			) : null}
+			
+			
 			{data?.status?.error ? (
 				<Alert variant="danger">
 					<div className="d-flex gap-2 align-items-start">
@@ -488,18 +460,12 @@ export default function Update() {
 							Roll back to {data?.status?.previousVersion || "previous version"}
 						</Button>
 					</div>
-					{releaseChannel === "stable" && updaterReady && !reinstallHostReady && data?.release?.latest ? (
-						<Alert variant="warning" className="mt-3 mb-0">
-							Reinstall is available after the native host updater has been refreshed to
-							{" "}{data.release.latest}. Complete the normal update or its one-time host updater
-							{" "}maintenance before using this option.
-						</Alert>
-					) : null}
+					
 					<div className="text-secondary small mt-3">
 						Reinstall fetches the currently published stable release from GitHub and recreates
 						the application even when the version number is unchanged. Administrator password
 						and a valid release check are required. NPMX nodes must be reinstalled one at a time.
-						The native host updater handles health checks and rollback; no updater container is created.
+						The embedded updater verifies the replacement and restores the previous application on failure.
 					</div>
 				</div>
 			</div>
