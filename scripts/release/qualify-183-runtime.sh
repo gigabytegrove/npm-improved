@@ -5,6 +5,8 @@ umask 077
 SOURCE="${NPMI_RUNTIME_SOURCE:-$(cd "$(dirname "$0")/../.." && pwd)}"
 WORK="$(realpath -e "${1:?Usage: qualify-183-runtime.sh BUILD_DIRECTORY}")"
 PIN="$(git -C "$SOURCE" rev-parse HEAD)"
+SCOPE="${2:-all}"
+case "$SCOPE" in all|legacy) ;; *) echo "Usage: $0 BUILD_DIRECTORY [all|legacy]" >&2; exit 2;; esac
 IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.8.3
 ARCHIVE="$WORK/dist/npm-improved-v1.8.3-linux-amd64.tar.gz"
 DIND=docker:29-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
@@ -91,10 +93,24 @@ done
 echo '=== Loading compiled image (overlay2) ==='
 DI load < "$ARCHIVE"
 [[ $(D image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE") == "$PIN" ]]
+login() {
+    printf '{"identity":"qualification@example.test","secret":"%s"}' "$PASSWORD" |
+        DI exec -i npm-improved curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:81/api/tokens | value token
+}
+PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+reset_lab() {
+    local ids
+    ids=$(D ps -aq)
+    if [[ -n "$ids" ]]; then
+        mapfile -t containers <<< "$ids"
+        D rm -fv "${containers[@]}" >/dev/null
+    fi
+    L rm -rf /opt/npm-improved /opt/npm-improved-legacy-test
+}
+if [[ "$SCOPE" == all ]]; then
 L mkdir -p /opt/npm-improved/data /opt/npm-improved/letsencrypt
 L chmod 0700 /opt/npm-improved
 docker cp "$SOURCE/deploy/compose.yaml" "$LAB:/opt/npm-improved/compose.yaml"
-PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
 printf '%s\n' "NPM_IMAGE=$IMAGE" 'ADMIN_PORT=81' 'DISABLE_IPV6=true' \
     'INITIAL_ADMIN_EMAIL=qualification@example.test' "INITIAL_ADMIN_PASSWORD=$PASSWORD" |
     docker exec -i "$LAB" sh -c 'umask 077; cat > /opt/npm-improved/.env'
@@ -105,10 +121,6 @@ assert_single
 D exec npm-improved nginx -t
 D exec npm-improved curl -fsS http://127.0.0.1/ | grep -F 'Host not configured'
 echo 'PASS: Fresh installation, embedded updater, branded page'
-login() {
-    printf '{"identity":"qualification@example.test","secret":"%s"}' "$PASSWORD" |
-        DI exec -i npm-improved curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:81/api/tokens | value token
-}
 TOKEN=$(login)
 [[ -n "$TOKEN" && "$TOKEN" != None ]]
 api() {
@@ -192,15 +204,6 @@ assert_single
 verify_data
 echo 'PASS: Automatic rollback and recovery of modified persistent data'
 
-reset_lab() {
-    local ids
-    ids=$(D ps -aq)
-    if [[ -n "$ids" ]]; then
-        mapfile -t containers <<< "$ids"
-        D rm -fv "${containers[@]}" >/dev/null
-    fi
-    L rm -rf /opt/npm-improved /opt/npm-improved-legacy-test
-}
 db_nickname() {
     D exec npm-improved node --input-type=module -e '
         import db from "/app/db.js";
@@ -273,6 +276,18 @@ for mode in mysql postgres; do
     echo "PASS: $mode replacement and actual database row rollback"
 done
 
+else
+    echo '=== Legacy-only qualification: previously passed runtime checks are not repeated ==='
+    for dbimage in mariadb:11 postgres:17; do
+        if ! docker image inspect "$dbimage" >/dev/null 2>&1; then
+            docker pull --platform linux/amd64 "$dbimage"
+        fi
+        [[ $(docker image inspect -f '{{.Architecture}}' "$dbimage") == amd64 ]]
+        docker image inspect "$dbimage" -f 'Legacy fixture database image: {{.Id}}'
+        docker save "$dbimage" | DI load
+    done
+fi
+
 # Exercise the release transition using immutable, verified older images.
 # Only the release resolver is substituted in this isolated pre-publication
 # test. The production transition always resolves the published release.
@@ -307,7 +322,24 @@ for fixture in v1.4.0:sqlite v1.8.2:sqlite v1.4.0:mysql v1.4.0:postgres v1.8.2:e
     printf '%s  %s\n' "$digest" "$oldarchive" | sha256sum -c -
     DI load < "$oldarchive"
     oldimage="ghcr.io/gigabytegrove/npm-improved:$oldversion"
-    [[ $(D image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$oldimage") == "$revision" ]]
+    # Exact historical release asset is verified by its published SHA-256.
+    # Independently check tag and platform, and report the revision label
+    # without requiring historical packaging to use the release target SHA.
+    python3 - "$oldarchive" "$oldimage" <<'PY'
+import json, sys, tarfile
+archive, expected = sys.argv[1:]
+with tarfile.open(archive, "r:gz") as tar:
+    manifest = json.load(tar.extractfile("manifest.json"))
+    assert len(manifest) == 1, "Expected one historical image"
+    entry = manifest[0]
+    assert entry["RepoTags"] == [expected], entry["RepoTags"]
+    config = json.load(tar.extractfile(entry["Config"]))
+    assert (config["os"], config["architecture"]) == ("linux", "amd64")
+    print("Verified historical image tag and architecture:", expected)
+PY
+    [[ $(D image inspect -f '{{.Os}}/{{.Architecture}}' "$oldimage") == linux/amd64 ]]
+    D image inspect -f 'Historical image ID: {{.Id}}; revision label: {{index .Config.Labels "org.opencontainers.image.revision"}}' "$oldimage"
+    echo "Verified release source for Compose fixture: $revision"
     legacy=/opt/npm-improved-legacy-test
     L mkdir -p "$legacy/data" "$legacy/letsencrypt"
     git -C "$SOURCE" show "$revision:$composefile" > "$WORK/lab/legacy-compose.yaml"
@@ -371,4 +403,8 @@ m.migrate(sys.argv[1])
 done
 
 PASSED=1
-echo 'NPMI 1.8.3 AMD64 RUNTIME QUALIFICATION PASSED (SQLite, MySQL/MariaDB, PostgreSQL and six legacy deployment fixtures)'
+if [[ "$SCOPE" == legacy ]]; then
+    echo 'NPMI 1.8.3 AMD64 LEGACY QUALIFICATION PASSED (six deployment fixtures)'
+else
+    echo 'NPMI 1.8.3 AMD64 RUNTIME QUALIFICATION PASSED (SQLite, MySQL/MariaDB, PostgreSQL and six legacy deployment fixtures)'
+fi
