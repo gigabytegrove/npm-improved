@@ -90,7 +90,7 @@ export async function configureInstanceSecurity(input, { initial = false } = {})
     const helper = readJSON(statusPath, null);
     const age = helper?.checkedAt ? Date.now() - Date.parse(helper.checkedAt) : Number.POSITIVE_INFINITY;
     if (!Number.isFinite(age) || age > 20000) {
-      throw new Error("Firewall helper is unavailable. Managed filtering cannot be activated.");
+      throw new Error("Integrated firewall is unavailable. Managed filtering cannot be activated.");
     }
   }
   const oldConfig = currentSecurityConfiguration();
@@ -143,7 +143,7 @@ export async function confirmInstanceSecurityActivation() {
     throw new RangeError("The firewall confirmation window has expired.");
   }
   const currentStatus = await getInstanceSecurityStatus();
-  if (!currentStatus.enforced) throw new Error("The firewall helper has not verified the new policy.");
+  if (!currentStatus.enforced) throw new Error("The integrated firewall has not verified the new policy.");
   const confirmed = { ...config };
   delete confirmed.pendingActivation;
   atomicJSON(configPath, confirmed);
@@ -183,7 +183,7 @@ export async function getInstanceSecurityStatus() {
     droppedPackets: enforced && Number.isSafeInteger(helper?.droppedPackets) ? helper.droppedPackets : null,
     droppedBytes: enforced && Number.isSafeInteger(helper?.droppedBytes) ? helper.droppedBytes : null,
     pendingUntil: config.pendingActivation?.deadline || null,
-    helperError: helperReady ? (helper.error || null) : "Firewall helper is not reporting.",
+    helperError: helperReady ? (helper.error || null) : "Integrated firewall is not reporting.",
     managementPort, ports,
     dockerPublishing: "unverified",
     exposurePlan: buildExposurePlan(config.mode, ports, hostLanIp || ""),

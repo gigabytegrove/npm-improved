@@ -9,7 +9,7 @@ import { ADMIN, MANAGE } from "src/modules/Permissions";
 import styles from "./Firewall.module.css";
 
 const modes: Array<{ id: FirewallMode; title: string; detail: string }> = [
-  { id: "static", title: "Static IP — managed", detail: "Fixed upstream or local destination; filtering applies to the NPMi network namespace." },
+  { id: "static", title: "Static IP — managed", detail: "Fixed upstream or local destination; filtering protects NPMi management access on the host network." },
   { id: "forwarded", title: "Dynamic IP — port forwarding", detail: "Your router forwards only selected services. Docker publication remains a separate requirement." },
   { id: "dmz", title: "Dynamic IP — router DMZ", detail: "Router forwards unsolicited traffic. Higher risk; NPMi cannot protect the Docker host or router." },
   { id: "unmanaged", title: "External firewall", detail: "Filtering is delegated to your network firewall; NPMi retains application-layer protections." },
@@ -22,9 +22,9 @@ function showTime(value?: string | null) {
 }
 
 function enforcementLabel(data: InstanceFirewallStatus) {
-  if (!data.enabled) return data.releasePending ? "Disabling — awaiting companion" : "Disabled";
+  if (!data.enabled) return data.releasePending ? "Disabling — awaiting firewall" : "Disabled";
   if (data.pendingUntil) return "Awaiting activation confirmation";
-  if (data.enforced) return "Active — companion reporting";
+  if (data.enforced) return "Active — firewall reporting";
   if (data.state === "unmanaged") return "Externally managed";
   if (data.state === "not_configured") return "Setup required";
   if (data.state === "deferred") return "Configured, not enforcing";
@@ -76,7 +76,7 @@ export default function FirewallSettings() {
     await execute(
       () => toggle.mutateAsync(next),
       next ? "Firewall controls enabled. Packet filtering still requires explicit activation." :
-        "Firewall disable requested. The companion must confirm that its rules were removed.",
+        "Firewall disable requested. The integrated firewall must confirm that its rules were removed.",
     );
   }
 
@@ -161,7 +161,7 @@ export default function FirewallSettings() {
                 <h3 className="h4 mb-1">Enable instance firewall</h3>
                 <p className="text-secondary mb-0">
                   {enabled ? "Controls are available. Enforcement is separately activated." :
-                    "Feature disabled. The companion is responsible for releasing filtering rules."}
+                    "Feature disabled. The integrated firewall is responsible for releasing filtering rules."}
                 </p>
               </div>
             </div>
@@ -190,7 +190,7 @@ export default function FirewallSettings() {
               <p className="text-secondary small mb-0">Feature enabled does not mean a firewall is enforcing rules.</p>
             </div>
             <div>
-              <div className={styles.metaLabel}>Firewall companion</div>
+              <div className={styles.metaLabel}>Integrated firewall</div>
               <strong>{data.helperReady ? "Reporting" : "Unavailable"}</strong>
               <p className="text-secondary small mb-0">{data.state.replace(/_/g, " ")}</p>
             </div>
@@ -199,14 +199,14 @@ export default function FirewallSettings() {
               <strong>{data.enforced && data.droppedPackets != null ?
                 data.droppedPackets.toLocaleString() + " packets" : "Not measured"}</strong>
               <p className="text-secondary small mb-0">{data.enforced && data.droppedBytes != null
-                ? data.droppedBytes.toLocaleString() + " bytes" : "Requires active, reporting companion"}</p>
+                ? data.droppedBytes.toLocaleString() + " bytes" : "Requires active, reporting firewall"}</p>
             </div>
           </section>
 
           {data.helperError && enabled ? <p className="text-danger" role="alert">{data.helperError}</p> : null}
           {data.releasePending ? (
             <div className="alert alert-warning" role="status">
-              The firewall companion has not yet confirmed removal of its filtering rules.
+              The integrated firewall has not yet confirmed removal of its filtering rules.
             </div>
           ) : null}
           {enabled && !data.enforced && !data.pendingUntil ? (
@@ -275,7 +275,7 @@ export default function FirewallSettings() {
               <div>
                 <h3 className="h3 mb-1" id="rules-title">Actual firewall configuration</h3>
                 <p className="text-secondary mb-0">
-                  Kernel nftables rules reported by the namespace-scoped firewall companion, separate from the saved policy.
+                  Kernel nftables rules reported by the integrated host firewall, separate from the saved policy.
                 </p>
               </div>
               <span className={styles.observation}>{data.liveRulesObservedAt ?
@@ -285,7 +285,7 @@ export default function FirewallSettings() {
               <pre className={styles.rules} tabIndex={0} aria-label="Live nftables ruleset">{data.liveRules}</pre>
             ) : (
               <p className={styles.emptyRules} role="status">
-                No active kernel firewall rules have been confirmed by the companion.
+                No active kernel firewall rules have been confirmed by the integrated firewall.
                 The saved policy below is not proof of enforcement.
               </p>
             )}
@@ -300,7 +300,7 @@ export default function FirewallSettings() {
           <HasPermission section={ADMIN} permission={MANAGE} hideError>
             <section className={styles.section} aria-labelledby="deployment-title">
               <h3 className="h3" id="deployment-title">Deployment model</h3>
-              <p className="text-secondary">This selects which policy NPMi manages. It does not modify your router or host firewall.</p>
+              <p className="text-secondary">This selects which policy NPMi manages. It does not modify your router or unrelated host firewall rules.</p>
               <fieldset disabled={busy || !enabled} className={styles.modeGrid}>
                 <legend className="visually-hidden">Instance deployment model</legend>
                 {modes.map((item) => (
@@ -410,7 +410,7 @@ export default function FirewallSettings() {
               </div>
               {dirty ? <p className="text-warning-emphasis small mb-0">You have unsaved policy changes.</p> : null}
               <p className="text-secondary small mb-0">Existing proxy hosts, streams, Docker publishing, router rules,
-                and firewall configuration outside NPMi's network namespace are not modified here.</p>
+                and firewall rules outside NPMi's managed table are not modified here.</p>
             </section>
           </HasPermission>
         </>

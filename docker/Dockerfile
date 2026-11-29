@@ -133,6 +133,7 @@ COPY backend/ /app/
 COPY --from=frontend-builder /build/frontend/dist/ /app/frontend/
 RUN yarn install --frozen-lockfile \
     && node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");' \
+    && node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/instance-security-policy.test.js test/release-versions.test.js test/update-channels.test.js \
     && yarn cache clean \
     && rm -f /usr/local/libexec/npm-improved/update-handoff.sh
 

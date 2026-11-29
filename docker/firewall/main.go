@@ -213,7 +213,8 @@ func reconcile() {
   data, err := os.ReadFile(policyFile)
   if errors.Is(err, os.ErrNotExist) {
     cleanupErr := releasePolicy()
-    writeStatus("deferred", "", cleanupErr)
+    if cleanupErr != nil { writeStatus("needs_attention", "", cleanupErr); return }
+    writeStatus("deferred", "", nil)
     return
   }
   if err != nil { writeStatus("needs_attention", "", err); return }

@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Local release qualification only. No GitHub Actions, no live proxy changes.
+set -Eeuo pipefail
+umask 077
+REPO=gigabytegrove/npm-improved
+IMAGE=ghcr.io/gigabytegrove/npm-improved
+TAG=v1.8.2
+BASE=v1.4.0
+SOURCE="$(cd "$(dirname "$0")/../.." && pwd)"
+PIN="$(git -C "$SOURCE" rev-parse HEAD)"
+[[ $(id -u) == 0 && $(hostname -s) == dockeradm && $(uname -m) == x86_64 ]]
+[[ $(cat "$SOURCE/.version") == "${TAG#v}" ]]
+[[ -z $(git -C "$SOURCE" status --porcelain) ]]
+for cmd in gh git docker python3 sha256sum gzip flock awk; do command -v "$cmd" >/dev/null; done
+docker info >/dev/null
+gh auth status -h github.com >/dev/null
+[[ $(gh api "repos/$REPO/releases/latest" --jq .tag_name) == v1.8.0 ]]
+if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+  echo "$TAG already exists. Refusing to overwrite a release." >&2; exit 1
+fi
+ROOT="${NPMI_BUILD_ROOT:-/root/npm-improved-build}"
+mkdir -p "$ROOT/cache/$BASE" "$ROOT/tmp"
+exec 9>"$ROOT/cache/.release.lock"
+flock -n 9
+WORK="$(mktemp -d "$ROOT/tmp/npmi-182.XXXXXXXX")"
+mkdir -p "$WORK/dist" "$WORK/oci" "$WORK/logs"
+exec > >(tee -a "$WORK/logs/publisher.log") 2>&1
+trap 'echo "FAILED at line $LINENO; retained build: $WORK" >&2' ERR
+echo "SOURCE=$PIN"
+echo "WORK=$WORK"
+cd "$SOURCE"
+python3 -m unittest discover -s scripts -p 'test_host_updater*.py' -v
+(cd scripts/ci && python3 -m unittest test_docker_release_to_oci.py -v)
+bash -n scripts/install-host-updater
+sh -n scripts/update-handoff.sh
+source scripts/release/select-builder.sh
+source scripts/release/qualify-image.sh
+bash scripts/release/test-select-builder.sh
+bash scripts/release/test-qualify-image.sh
+CACHE="$ROOT/cache/$BASE"
+cat >"$WORK/base.sha256" <<'SUMS'
+03deccad0874b8938f4218f0550ac60a6d4b15f04df8822f37de678daf957a04  npm-improved-v1.4.0-linux-amd64.tar.gz
+4d4c9ffc17af573b7fdf951409fb0d39aca4a4659cce1b91f09fc5aadd421d2d  npm-improved-v1.4.0-linux-arm64.tar.gz
+SUMS
+for arch in amd64 arm64; do
+  asset="npm-improved-$BASE-linux-$arch.tar.gz"
+  if ! (cd "$CACHE"; grep "  $asset$" "$WORK/base.sha256" | sha256sum -c -); then
+    gh release download "$BASE" -R "$REPO" -p "$asset" -D "$WORK"
+    (cd "$WORK"; grep "  $asset$" "$WORK/base.sha256" | sha256sum -c -)
+    mv "$WORK/$asset" "$CACHE/$asset"
+  fi
+done
+(cd "$CACHE"; sha256sum -c "$WORK/base.sha256")
+python3 scripts/ci/docker-release-to-oci.py "$CACHE" "$WORK/oci" "$BASE"
+BUILDER="$(select_npmi_builder "$WORK")"
+docker buildx inspect "$BUILDER" --bootstrap
+DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Build directly from fixed base archives. No v1.8.x image is used as FROM.
+for arch in amd64 arm64; do
+  archive="$WORK/dist/npm-improved-$TAG-linux-$arch.tar.gz"
+  docker buildx build --builder "$BUILDER" --progress plain \
+    --platform "linux/$arch" \
+    --build-arg BASE_IMAGE=npmi_base \
+    --build-context "npmi_base=oci-layout://$WORK/oci:$arch" \
+    --build-arg "BUILD_VERSION=${TAG#v}" \
+    --build-arg "BUILD_COMMIT=$PIN" \
+    --build-arg "BUILD_DATE=$DATE" \
+    --tag "$IMAGE:$TAG" --provenance=false \
+    --output "type=docker,dest=$WORK/$arch.tar" \
+    -f docker/Dockerfile .
+  gzip -1 <"$WORK/$arch.tar" >"$archive"
+  rm "$WORK/$arch.tar"
+  gzip -t "$archive"
+  python3 - "$archive" "$IMAGE:$TAG" "$arch" "$PIN" <<'PY'
+import json, sys, tarfile
+file, image, arch, revision = sys.argv[1:]
+with tarfile.open(file, "r:gz") as tar:
+    manifest = json.load(tar.extractfile("manifest.json"))
+    assert len(manifest) == 1, "Archive must contain exactly one image"
+    entry = manifest[0]
+    assert entry["RepoTags"] == [image], entry["RepoTags"]
+    config = json.load(tar.extractfile(entry["Config"]))
+    labels = config["config"]["Labels"]
+    assert config["architecture"] == arch and config["os"] == "linux"
+    assert labels["org.opencontainers.image.revision"] == revision
+    assert labels["org.opencontainers.image.version"] == "1.8.2"
+    assert labels["io.gigabytegrove.npmi.deployment"] == "single-container-host"
+    layers = len(config["rootfs"]["diff_ids"])
+    assert 0 < layers <= 100 and layers == len(entry["Layers"]), layers
+    print(f"PASS: {arch}, {layers} filesystem layers, one image")
+PY
+  # Exercise the actual customer fallback archive on Docker, not just tar/gzip.
+  docker load -i "$archive"
+  [[ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE:$TAG")" == "$arch" ]]
+  [[ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$IMAGE:$TAG")" -le 100 ]]
+  docker image tag "$IMAGE:$TAG" "$IMAGE:$TAG-$arch"
+  docker image rm "$IMAGE:$TAG" >/dev/null
+done
+# Independently run both final image files through the existing OCI test harness.
+python3 scripts/ci/docker-release-to-oci.py "$WORK/dist" "$WORK/candidate-oci" "$TAG"
+for arch in amd64 arm64; do
+  npmi_qualify_oci "$BUILDER" "$arch" "$WORK/candidate-oci" release "$WORK" "${TAG#v}"
+done
+# A disposable, private network namespace protects dockeradm's real firewall.
+# This is startup / nftables qualification, NOT a production host-mode trial.
+testname="npmi-182-qualify-$$"
+mkdir -p "$WORK/test-data" "$WORK/test-certs"
+cleanup_test() { docker rm -f "$testname" >/dev/null 2>&1 || true; }
+trap cleanup_test EXIT
+docker run -d --name "$testname" --network none --cap-add NET_ADMIN \
+  -e NPM_DOCKER_NETWORK_MODE=host -e NPM_ADMIN_PORT=81 \
+  -e DISABLE_IPV6=true -e DB_SQLITE_FILE=/data/database.sqlite \
+  --mount "type=bind,src=$WORK/test-data,dst=/data" \
+  --mount "type=bind,src=$WORK/test-certs,dst=/etc/letsencrypt" \
+  "$IMAGE:$TAG-amd64"
+healthy=0
+for ((i=0;i<90;i++)); do
+  if docker exec "$testname" /usr/bin/check-health >/dev/null 2>&1; then healthy=1; break; fi
+  if [[ $(docker inspect --format '{{.State.Running}}' "$testname") != true ]]; then break; fi
+  sleep 2
+done
+if (( ! healthy )); then docker logs --tail 150 "$testname"; exit 1; fi
+docker exec "$testname" /usr/bin/check-health
+docker exec "$testname" sh -c 'nginx -t && nft list tables'
+cleanup_test
+trap - EXIT
+# Preserve the existing updater bundle member list for 1.8.0 compatibility.
+# The legacy overlay is retained solely for rollback of existing installations.
+bundle="$WORK/dist/npm-improved-$TAG-host-updater.tar.gz"
+tar -czf "$bundle" scripts/install-host-updater scripts/host-update-dispatch.py \
+  scripts/host-update-maintenance.py scripts/update-handoff.sh .version compose.firewall.yaml
+(cd "$WORK/dist"; sha256sum npm-improved-"$TAG"-*.tar.gz >"npm-improved-$TAG-SHA256SUMS.txt"; sha256sum -c "npm-improved-$TAG-SHA256SUMS.txt")
+# Upload only version-specific candidate images; latest and public stable
+# release remain unchanged until the existing secondary installation qualifies.
+for arch in amd64 arm64; do docker push "$IMAGE:$TAG-$arch"; done
+docker buildx imagetools create --tag "$IMAGE:$TAG" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+docker buildx imagetools inspect "$IMAGE:$TAG"
+gh release create "$TAG" -R "$REPO" --target "$PIN" --draft \
+  --title "NPM Improved $TAG — Single-container host networking" \
+  --notes-file "$SOURCE/docs/release-v1.8.2.md" "$WORK/dist/"*
+[[ $(gh api "repos/$REPO/releases/latest" --jq .tag_name) == v1.8.0 ]]
+printf '\nPASS: Both archives qualified and candidate staged. No stable release promoted.\n'
+printf 'WORK=%s\nSOURCE=%s\n' "$WORK" "$PIN"

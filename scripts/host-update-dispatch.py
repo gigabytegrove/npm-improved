@@ -94,6 +94,8 @@ def prepare_host_compose(root, compose_file, old_cid, previous_image):
         raise ValueError("Running app does not belong to the existing Compose project")
     old_app = services["app"]
     app = raw_services["app"]
+    if not isinstance(app.get("image"), str) or "NPM_IMAGE" not in app["image"]:
+        raise ValueError("Existing Compose must reference NPM_IMAGE to support safe in-place updates")
     old_env = environment_dict(old_app)
     new_env = environment_dict(app)
     actual_mode = actual["HostConfig"]["NetworkMode"]

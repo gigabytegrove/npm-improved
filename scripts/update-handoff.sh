@@ -300,7 +300,7 @@ restore_previous() {
 	if ! compose config --quiet; then
 		return 1
 	fi
-	if ! compose up -d --no-deps --no-build --force-recreate app; then
+	if ! compose up -d --no-deps --no-build --pull never --force-recreate app; then
 		return 1
 	fi
   PREVIOUS_TARGET="$(get_env NPM_IMAGE)"
@@ -467,7 +467,7 @@ case "$ACTION" in
     if [ "$INTEGRATED" -eq 1 ]; then
       OLD_CID="$(compose ps -q app)"
       OLD_INTEGRATED="$(docker inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$OLD_CID" 2>/dev/null || true)"
-      if [ "$OLD_INTEGRATED" != "single-container-host" ] || ! is_host_compose; then
+      if [ "$OLD_INTEGRATED" != "single-container-host" ] || ! is_host_compose || has_firewall_service; then
         if ! transition="$(python3 "$DISPATCH" --prepare-host-compose "$ROOT" "$COMPOSE_FILE" "$OLD_CID" "$PREVIOUS_IMAGE" 2>"$ROOT/data/update-pull.log")"; then
           write_status "failed" "Host-network conversion preflight failed." "$(tail -n 3 "$ROOT/data/update-pull.log")" "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           exit 1
@@ -507,7 +507,7 @@ case "$ACTION" in
     elif has_firewall_service; then
       compose stop firewall >/dev/null 2>&1 || true
     fi
-		if ! compose up -d --no-deps --no-build --force-recreate app; then
+		if ! compose up -d --no-deps --no-build --pull never --force-recreate app; then
 			if restore_previous "Docker Compose could not start the target image."; then
 				write_status "rolled_back" "Update failed and the previous image was restored." "Docker Compose could not start the target image." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 			else
@@ -628,9 +628,9 @@ case "$ACTION" in
 		if has_firewall_service; then
       compose stop firewall >/dev/null 2>&1 || true
     fi
-		if ! compose config --quiet || ! compose up -d --no-deps --no-build --force-recreate app; then
+		if ! compose config --quiet || ! compose up -d --no-deps --no-build --pull never --force-recreate app; then
 			cp "$ROLLBACK_SOURCE_ENV" "$ENV_FILE"
-			compose up -d --no-deps --no-build --force-recreate app >/dev/null 2>&1 || true
+			compose up -d --no-deps --no-build --pull never --force-recreate app >/dev/null 2>&1 || true
 			write_status "failed" "Rollback failed; the previous deployment setting was restored." "Docker Compose could not start the rollback image." "$CURRENT_IMAGE" "$SOURCE_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 			exit 1
 		fi
@@ -638,7 +638,7 @@ case "$ACTION" in
 		if is_prerelease "$TARGET_VERSION" && ! is_integrated_release "$TARGET_VERSION" && has_firewall_service; then
       if ! compose up -d --no-deps --no-build --force-recreate firewall; then
         cp "$ROLLBACK_SOURCE_ENV" "$ENV_FILE"
-        compose up -d --no-deps --no-build --force-recreate app >/dev/null 2>&1 || true
+        compose up -d --no-deps --no-build --pull never --force-recreate app >/dev/null 2>&1 || true
         write_status "failed" "Rollback firewall failed to start." "Previous deployment settings restored." "$CURRENT_IMAGE" "$SOURCE_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
         exit 1
       fi
@@ -646,7 +646,7 @@ case "$ACTION" in
 		ROLLBACK_CID="$(wait_healthy || true)"
 		if [ -z "$ROLLBACK_CID" ]; then
 			cp "$ROLLBACK_SOURCE_ENV" "$ENV_FILE"
-			compose up -d --no-deps --no-build --force-recreate app >/dev/null 2>&1 || true
+			compose up -d --no-deps --no-build --pull never --force-recreate app >/dev/null 2>&1 || true
 			write_status "failed" "Rollback image did not become healthy; the previous deployment setting was restored." "Rollback health verification timed out." "$CURRENT_IMAGE" "$SOURCE_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 			exit 1
 		fi

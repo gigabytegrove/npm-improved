@@ -22,10 +22,12 @@ RUN set -eux; \
       test "$(node -p 'require("./package.json").version')" = "$EXPECTED_VERSION"; \
       test "$NPM_BUILD_VERSION" = "$EXPECTED_VERSION"; \
       test -s frontend/index.html; \
-      test -s /usr/local/share/npmi-analytics-qualified; \
+      test -x /usr/local/bin/npm-firewall-agent; \
+      test -x /etc/s6-overlay/s6-rc.d/firewall/run; \
+      nft --version; \
       nginx -v 2>&1 | grep -F 'nginx/1.31.8'; \
       getcap /usr/local/bin/npm-improved-control-plane | grep -F cap_net_bind_service; \
-      node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js; \
+      node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/instance-security-policy.test.js test/release-versions.test.js test/update-channels.test.js; \
     fi
 DOCKERFILE
   echo "=== BuildKit execution qualification: linux/$arch ($mode) ==="
