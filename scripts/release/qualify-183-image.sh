@@ -5,15 +5,35 @@ npmi_qualify_oci() (
   local builder="$1" arch="$2" oci="$3" mode="$4" work="$5" version="${6:-}" expected
   case "$arch" in amd64) expected=x64;; arm64) expected=arm64;; *) return 2;; esac
   case "$mode" in preflight|release) ;; *) return 2;; esac
-  local ctx
+  local ctx runtime
+  runtime="${NPMI_RUNTIME_SOURCE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
   ctx=$(mktemp -d "$work/qualify.XXXXXXXX")
   trap 'rm -rf -- "$ctx"' EXIT
+  # The full regression suite includes source-layout ACME checks. Supply
+  # the exact build recipe, but read NGINX and backend files from the
+  # candidate itself. Only the disposable qualification layer is modified.
+  cp "$runtime/docker/Dockerfile" "$ctx/source.Dockerfile"
+  cp "$runtime/backend/test/acme-access-bypass.test.js" "$ctx/acme-original.test.js"
+  python3 - "$ctx" <<'PY'
+from pathlib import Path
+import sys
+ctx = Path(sys.argv[1])
+original = (ctx / "acme-original.test.js").read_text()
+lines = original.splitlines(keepends=True)
+matches = [i for i, line in enumerate(lines)
+           if line.strip().startswith("assert.match(dockerfile,") and "force-ssl" in line]
+assert len(matches) == 1, "Unexpected ACME source assertion; inspect before qualifying"
+lines[matches[0]] = '\tassert.ok(dockerfile.split("\\n").some(line => line.trim() === "COPY docker/rootfs/ /"), "Clean production build must include the complete rootfs");\n'
+(ctx / "acme-qualified.test.js").write_text("".join(lines))
+PY
   cat > "$ctx/Dockerfile" <<'DOCKERFILE'
 FROM npmi_candidate
 ARG EXPECTED_ARCH
 ARG EXPECTED_VERSION
 ARG CHECK_MODE
 WORKDIR /app
+COPY source.Dockerfile /docker/Dockerfile
+COPY acme-original.test.js acme-qualified.test.js /tmp/npmi-qualification/
 RUN set -eux; \
     test "$(node -p 'process.arch')" = "$EXPECTED_ARCH"; \
     test "$(node -p 'process.versions.node')" = 24.22.1; \
@@ -31,6 +51,11 @@ RUN set -eux; \
       if [ "$EXPECTED_ARCH" = x64 ]; then nft --version; fi; \
       nginx -v 2>&1 | grep -F 'nginx/1.31.8'; \
       getcap /usr/local/bin/npm-improved-control-plane | grep -F cap_net_bind_service; \
+      ln -s /app /backend; \
+      mkdir -p /docker/rootfs; \
+      ln -s /etc /docker/rootfs/etc; \
+      cmp /app/test/acme-access-bypass.test.js /tmp/npmi-qualification/acme-original.test.js; \
+      cp /tmp/npmi-qualification/acme-qualified.test.js /app/test/acme-access-bypass.test.js; \
       node --test --test-concurrency=1 test/*.test.js; \
     fi
 DOCKERFILE

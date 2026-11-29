@@ -35,6 +35,7 @@ TAG=v1.8.3
 SOURCE="$(cd "$(dirname "$0")/../.." && pwd)"
 TOOLS="$SOURCE"
 SOURCE="${NPMI_RUNTIME_SOURCE:-$TOOLS}"
+export NPMI_RUNTIME_SOURCE="$SOURCE"
 PIN="$(git -C "$SOURCE" rev-parse HEAD)"
 if [[ "$SOURCE" != "$TOOLS" ]]; then
   git -C "$TOOLS" merge-base --is-ancestor "$PIN" HEAD

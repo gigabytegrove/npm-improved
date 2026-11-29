@@ -2,7 +2,7 @@
 # Runtime qualification only: no production Docker socket or host network.
 set -Eeuo pipefail
 umask 077
-SOURCE="$(cd "$(dirname "$0")/../.." && pwd)"
+SOURCE="${NPMI_RUNTIME_SOURCE:-$(cd "$(dirname "$0")/../.." && pwd)}"
 WORK="$(realpath -e "${1:?Usage: qualify-183-runtime.sh BUILD_DIRECTORY}")"
 PIN="$(git -C "$SOURCE" rev-parse HEAD)"
 IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.8.3
