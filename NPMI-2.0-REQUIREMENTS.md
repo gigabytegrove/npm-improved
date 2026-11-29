@@ -688,17 +688,62 @@ Qualify default and independently customized listeners in host and bridge modes 
 
 ### Q-011 — Default administrative network access
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Localhost only by default; remote administration must be explicitly enabled.
+- B — Configurable trusted networks by default: explicitly configured management source IPs/CIDRs, with loopback-only initial access when no trusted network has been configured.
+- C — All available addresses by default; rely on authentication and external firewall protection, with optional source restrictions.
+- D — Custom management access policy.
+
+Advice presented: allow deliberately selected management networks during installation, with local access when none are configured. This permits public-facing websites and streams to operate normally while restricting administration. Management access restrictions must operate independently of NGINX, and operators need a reliable recovery path if locked out. Example addresses shown were illustrative, not actual defaults.
+
+#### Owner's verbatim answer
+
+> Q-011 — My decision: Configurable trusted networks by default
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-038 | NPMi MUST restrict the independent Admin service to explicitly configured trusted management source IP addresses and CIDR networks by default. Unapproved remote sources MUST be denied administrative access; valid authentication alone MUST NOT bypass the source policy. | Test permitted and denied sources with valid and invalid credentials, including direct requests to UI and API endpoints; verify that public proxy traffic remains unaffected. |
+| DEP-039 | When no trusted remote management network is configured, initial administrative access MUST be loopback-only. The system MUST NOT automatically trust all private address ranges, all Docker networks, or all public addresses. | Fresh deployments without trusted networks reject remote access; verify the documented local bootstrap path in applicable host and bridge modes. |
+| DEP-040 | The approved direct Compose and Standard/Guided installation experiences MUST provide a documented, usable path to configure trusted management sources and establish initial authorized access. Administrators MUST be able to deliberately change the trusted source policy. | Execute all installation experiences with and without configured trusted networks; establish authorized first access and test subsequent policy changes. |
+| DEP-041 | The management source policy MUST support explicitly selected IPv4 and IPv6 source addresses/networks and MUST remain effective independently of NGINX availability. It MUST respect actual source address visibility in each approved network mode and MUST NOT trust arbitrary forwarded client-IP headers. | Test IPv4/IPv6 allowed and denied sources, forged forwarding headers, supported network modes and administration during a deliberately induced NGINX failure. |
+| DEP-042 | NPMi MUST provide a reliable authorized recovery path for accidental administrative lockout. It MUST NOT automatically remove access restrictions or publicly expose administration merely because configuration is invalid or an authorized source becomes unreachable. | Exercise a deliberately induced lockout and the subsequently approved recovery procedure; verify access restoration without data loss or unauthorized remote access. |
+| DEP-043 | Management restrictions MUST apply to all protected administrative entry points and MUST NOT unintentionally restrict ordinary proxied HTTP/HTTPS or approved stream traffic. Admin access state MUST be reported truthfully, distinguishing source restrictions, listener bindings, Docker port publication and packet-filtering enforcement. | Inspect all protected admin routes and actual listener behavior; test public traffic and independent management access with policy enabled. Verify status in unavailable or ambiguous source-visibility conditions. |
+
+#### Scope, restrictions and operational implications
+
+- Option B is approved. An unrestricted remotely reachable Admin service is not the default. Trusted networks do not replace application authentication or authorization.
+- The example LAN and VPN CIDRs in the question are not default trusted ranges. No network may be guessed from a particular customer's environment or the owner's infrastructure.
+- A configured trusted source is distinct from a listener bind address, a Docker published port and a host firewall rule. DEP-032–037 remain binding.
+- The exact policy-enforcement layer (Go request checks, network filtering or combined controls), secure first-access method, local recovery interface, management HTTPS, reverse-proxy trust policy and handling of bridge NAT/source-address limitations remain OPEN. No Docker socket, NET_ADMIN, host firewall modification, new service or additional container is authorized by this decision.
+- On bridge/Desktop platforms, loopback inside the container may not be reachable directly from the Docker host. The approved installation design must provide a genuinely usable local/bootstrap access path without silently trusting the Docker gateway or exposing administration to unapproved remote clients.
+- An administrator may explicitly configure remote management sources, but public management exposure must not occur automatically. Whether to allow unrestricted source ranges as a deliberate override remains OPEN.
+- No application implementation, running deployment, firewall rule or actual network access policy has been changed.
+
+#### Required verification
+
+Qualify initial access, trusted and untrusted IPv4/IPv6 sources, all protected administrative endpoints, policy updates, forged source headers, applicable host and bridge networking, proxy failure, accidental lockout and authorized recovery. Verify the approved installation paths can establish first access without relying on a publicly exposed setup listener or guessing trusted networks. Test public HTTP/HTTPS and approved streams concurrently to ensure the management policy does not block unrelated production traffic. Record exact observed source addresses and actual enforcement results; unresolved platform restrictions require explicit owner resolution.
+
+### Q-012 — Independent Admin UI transport security (HTTP/HTTPS)
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should the independent Admin service restrict network access before and after initial setup?
+How should the independent Go administration service encrypt management traffic, including first setup, on its configurable listener (default port 81)?
 
-- A — Localhost only by default; remote administration requires explicitly enabling access through a trusted interface, VPN, or other approved connection.
-- B — Trusted-network access by default: require explicitly configured management source IPs/CIDRs, with loopback-only initial access when no trusted network has been configured. Standard/Guided installation and direct Compose must provide a documented, usable first-access path. Administrators may deliberately expand or change trusted sources; public exposure is not automatic.
-- C — Listen on all available addresses by default and rely on application authentication and the operator's external firewall/network controls; source restrictions may be configured optionally.
-- D — Another explicitly specified access model.
+- A — HTTP by default; HTTPS is optional and configured by the administrator. This avoids initial browser certificate warnings but leaves management credentials and sessions unencrypted in transit over direct HTTP unless a separate secure transport is used.
+- B — HTTPS by default with a persistent locally generated self-signed certificate when no trusted certificate is installed. Support administrator-provided certificate/key and subsequently approved managed certificate issuance/renewal. Permit HTTP only as an explicitly configured option, with a clear warning; no automatic downgrade. The Admin listener remains independent of NGINX.
+- C — HTTPS only, with initial locally generated or administrator-provided certificates and no plaintext Admin HTTP mode. Stronger transport policy but less flexibility for deployments relying on an explicitly trusted external TLS termination arrangement.
+- D — Another explicitly specified transport policy.
 
-Advice only: B is recommended because NPMi is intended for both dedicated public-IP servers and ordinary private-network Docker deployments. It allows convenient administration from a deliberately selected management network without automatically exposing the Admin UI to every public interface. Unlike assuming that all private IP ranges are trustworthy, explicit source configuration can reflect the actual deployment. Do not automatically guess trusted networks. The exact trust enforcement layer, secure bootstrap procedure, remote/proxy source handling, management TLS, firewall integration and lockout recovery remain OPEN. The access restriction must not rely on NGINX availability, and must remain honest about source IP visibility in bridge or Desktop deployments. An application access check and a network firewall are distinct controls; neither is approved as a specific implementation by this advice.
+Advice only: B is recommended. A trusted-source allowlist does not encrypt credentials or session traffic. Serving TLS directly from Go preserves independence from NGINX. A self-signed bootstrap certificate encrypts traffic but is not automatically authenticated by browsers; first-access documentation must explain certificate verification/trust and must not encourage blindly dismissing certificate warnings. A configured trusted certificate should replace the bootstrap certificate without depending on NGINX. Certificate issuance, renewal, private CA enrollment, hostname/IP identity, protocol versions, optional HTTP behavior and reverse-proxy handling require further requirements. No additional certificate library, ACME implementation or public management endpoint is approved by this advice.
 
-Acceptance criteria: pending explicit owner choice. Qualification must verify initial access, authorized and unauthorized remote sources, IPv4/IPv6, supported network modes, NGINX failure, safe management changes and recovery under the later approved security requirements.
+Acceptance criteria: pending explicit owner selection; qualify first access, configured TLS identity, certificate persistence and replacement, allowed/denied source policy, IPv4/IPv6, applicable network modes, and management access while NGINX is stopped. No implementation or live configuration changes are authorized by this question.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
