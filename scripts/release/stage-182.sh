@@ -113,36 +113,35 @@ with tarfile.open(file, "r:gz") as tar:
     assert 0 < layers <= 100 and layers == len(entry["Layers"]), layers
     print(f"PASS: {arch}, {layers} filesystem layers, one image")
 PY
-  # Exercise the actual customer fallback archive on Docker, not just tar/gzip.
-  if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
-    docker load -i "$archive"
-    docker image tag "$IMAGE:$TAG" "$IMAGE:$TAG-$arch"
-    docker image rm "$IMAGE:$TAG" >/dev/null
-  fi
-  [[ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE:$TAG-$arch")" == "$arch" ]]
-  [[ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$IMAGE:$TAG-$arch")" -le 100 ]]
-  # Match the locally loaded image ID to the exact retained archive config.
-  expected_id="$(python3 - "$archive" <<'PY'
-import hashlib, json, sys, tarfile
-with tarfile.open(sys.argv[1], "r:gz") as tar:
-    entry = json.load(tar.extractfile("manifest.json"))[0]
-    print("sha256:" + hashlib.sha256(tar.extractfile(entry["Config"]).read()).hexdigest())
-PY
-)"
-  [[ "$(docker image inspect --format '{{.Id}}' "$IMAGE:$TAG-$arch")" == "$expected_id" ]]
+  # Load the exact verified archive again on resume. Docker's inspected ID
+  # is not assumed to be the raw archive config digest (image stores differ).
+  docker load -i "$archive"
+  [[ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE:$TAG")" == "$arch" ]]
+  [[ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$IMAGE:$TAG")" -le 100 ]]
+  [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:$TAG")" == "$PIN" ]]
+  [[ "$(docker image inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$IMAGE:$TAG")" == single-container-host ]]
+  docker image tag "$IMAGE:$TAG" "$IMAGE:$TAG-$arch"
+  docker image rm "$IMAGE:$TAG" >/dev/null
+  docker image inspect --format 'Loaded {{.Architecture}}: {{.Id}}' "$IMAGE:$TAG-$arch"
 done
 # Independently run both final image files through the existing OCI test harness.
 if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
   python3 scripts/ci/docker-release-to-oci.py "$WORK/dist" "$WORK/candidate-oci" "$TAG"
 fi
-# Confirm retained OCI config descriptors match the loaded, archive-verified image IDs.
-python3 - "$WORK/candidate-oci" "$IMAGE:$TAG" <<'PY'
-import hashlib, json, pathlib, subprocess, sys
-root = pathlib.Path(sys.argv[1]); image = sys.argv[2]
+# Verify the OCI test input against the original archive config bytes, not
+# against a Docker daemon's backend-dependent image ID.
+python3 - "$WORK/candidate-oci" "$WORK/dist" "$TAG" <<'PY'
+import hashlib, json, pathlib, sys, tarfile
+root = pathlib.Path(sys.argv[1])
+assets = pathlib.Path(sys.argv[2])
+tag = sys.argv[3]
+def digest(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
 def read_blob(d):
     data = (root / "blobs" / "sha256" / d["digest"].removeprefix("sha256:")).read_bytes()
-    assert "sha256:" + hashlib.sha256(data).hexdigest() == d["digest"]
-    return json.loads(data)
+    assert len(data) == d["size"], d["digest"]
+    assert digest(data) == d["digest"], d["digest"]
+    return data
 index = json.loads((root / "index.json").read_text())
 assert len(index["manifests"]) == 2
 seen = set()
@@ -150,12 +149,17 @@ for descriptor in index["manifests"]:
     arch = descriptor["platform"]["architecture"]
     assert arch in ("amd64", "arm64") and arch not in seen
     seen.add(arch)
-    manifest = read_blob(descriptor)
-    config = read_blob(manifest["config"])
+    assert descriptor["annotations"]["org.opencontainers.image.ref.name"] == arch
+    manifest = json.loads(read_blob(descriptor))
+    config_bytes = read_blob(manifest["config"])
+    config = json.loads(config_bytes)
     assert config["architecture"] == arch
-    actual = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image + "-" + arch], text=True).strip()
-    assert actual == manifest["config"]["digest"], (actual, manifest["config"]["digest"])
-print("PASS: retained OCI configs match both archive-verified local image IDs")
+    archive = assets / f"npm-improved-{tag}-linux-{arch}.tar.gz"
+    with tarfile.open(archive, "r:gz") as tar:
+        entry = json.load(tar.extractfile("manifest.json"))[0]
+        archive_config = tar.extractfile(entry["Config"]).read()
+    assert config_bytes == archive_config, (arch, digest(config_bytes), digest(archive_config))
+    print(f"PASS: {arch} OCI configuration matches original archive: {digest(config_bytes)}")
 PY
 for arch in amd64 arm64; do
   npmi_qualify_oci "$BUILDER" "$arch" "$WORK/candidate-oci" release "$WORK" "${TAG#v}"
