@@ -1707,16 +1707,59 @@ Qualify actual Let's Encrypt issuance and renewal using authorized testing infra
 
 ### Q-030 — DNS-01 provider coverage
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Curated DNS provider coverage: Cloudflare, Amazon Route 53, DigitalOcean, Google Cloud DNS, Azure DNS, Hetzner DNS, OVHcloud, deSEC, DuckDNS, Hurricane Electric DNS and RFC 2136, subject to actual provider API compatibility and qualification.
+- B — Broad familiar DNS provider compatibility: all practically supportable DNS-01 integrations from a selected maintained ACME provider ecosystem, including the providers in A where supported, preserving familiar NPM/NPMi coverage where feasible.
+- C — Custom DNS provider requirements.
+
+Advice presented: use a maintained provider ecosystem rather than independently engineering every provider integration. Broad coverage reduces unnecessary restrictions and improves migration compatibility. Upstream availability does not establish NPMi runtime compatibility; every advertised integration must be qualified. No particular ACME library was selected.
+
+#### Owner's verbatim answer
+
+> Q-030 — My decision: Broad familiar DNS provider compatibility
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| CERT-010 | NPMi MUST pursue broad, familiar DNS-01 provider coverage using a maintained ACME provider ecosystem, rather than restrict support to a short curated list. The inventory MUST include the providers presented in option A where practically supported and assess the existing NPM/NPMi provider inventory for migration compatibility. | Produce an explicit provider-by-provider inventory comparing existing coverage, candidate ecosystem support, actual qualification and migration mapping. Identify limitations and resolve material omissions with the owner. |
+| CERT-011 | NPMi MUST use a common provider configuration and lifecycle framework, with provider-specific credential fields, validation and actionable diagnostics. Ordinary DNS-01 issuance MUST NOT require manually scripting provider API requests or installing separate permanent services. | Exercise configuration, credential validation, issuance, renewal and error reporting across representative providers using the same certificate-management workflow; inspect runtime inventory. |
+| CERT-012 | Each advertised provider integration MUST be qualified against its actual supported API and selected ACME ecosystem implementation. An upstream plugin listing, successful build, mocked request or shared interface alone MUST NOT be presented as proof of live provider compatibility. | Record version/API evidence and actual authorized challenge creation, propagation, successful validation and cleanup for each advertised provider, including failure and credential-permission scenarios. |
+| CERT-013 | Provider integrations MUST comply with CERT-002 and CERT-008 for least-privilege credentials where supported, protected storage, secret redaction, challenge cleanup and isolation of unrelated DNS records. Provider credentials MUST NOT be exposed through ordinary configuration readback or diagnostics. | Test authorized DNS zones and narrowly scoped credentials, failed challenge and cleanup scenarios, preservation of unrelated TXT records, unauthorized UI/API reads and secret handling. |
+| CERT-014 | Supported legacy DNS-01 provider settings and certificate references MUST be migrated under the approved migration contract. Unsupported, changed or unqualified providers and incompatible credential mappings MUST be explicitly identified rather than silently omitted, guessed or advertised as working. | Qualify representative legacy mappings and renewal after migration; produce an explicit exception register for providers requiring owner resolution. |
+| CERT-015 | Broad compatibility MUST remain maintainable under GOV-002 and the single-container, shared-codebase architecture. Select an appropriate maintained ecosystem after comparing actual coverage, security, maintenance, platform compatibility and operational cost. No arbitrary executable DNS hooks, independent provider microservices or unapproved ACME client dependency are authorized. | Review the candidate comparison and approved dependency decision; inspect provider configuration, dependency inventory, supported architectures and ongoing qualification evidence. |
+
+#### Scope, restrictions and operational implications
+
+- Option B is approved; the restricted curated-only approach is not approved. CERT-001–009 remain binding, including Let's Encrypt as the supported automated issuer. Broad DNS coverage does not authorize additional ACME authorities.
+- The option A provider names are candidate requirements subject to actual provider/API support, not verified integrations. Current provider inventories, renamed/discontinued APIs, ecosystem coverage, credential fields and platform support have not been verified during this requirements decision.
+- The exact provider inventory, maintained ACME ecosystem and dependency versions, native versus bundled implementation, qualification credential/access arrangements and provider-specific migration mappings remain OPEN. Material omissions or qualification blockers require explicit owner resolution rather than an undocumented reduction in scope.
+- Live provider qualification depends on authorized test zones and credentials for the applicable providers; those resources have not been established for every provider. Do not claim full live qualification without evidence or replace live qualification with mocks.
+- DNS-01 certificate validation is distinct from Dynamic DNS A/AAAA address updates; this decision does not approve a Dynamic DNS feature or its provider inventory.
+- No code, DNS records, certificate orders, credentials, deployment, release artifact or runtime tests have been changed.
+
+#### Required verification
+
+Establish the explicit current provider inventory and compare legacy compatibility and maintained ecosystem candidates before selecting dependencies. Qualify each advertised integration using authorized provider-specific DNS resources and real ACME testing, including credential permissions, challenge creation/propagation/validation/cleanup, renewal, failure recovery, protection of unrelated records and secret redaction. Record actual results and unqualified providers separately; resolve blockers with the owner. Verify integration with shared certificate lifecycle, approved migration and supported platform requirements. No provider is marked verified by this documentation decision.
+
+### Q-031 — Firewall management scope and deployment modes
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How broadly should the familiar DNS-01 certificate provider integration support extend? This decision is about supported providers and maintenance scope, not Dynamic DNS address updates, which remain a separate feature.
+Moving into the firewall and IPv6 phase: should NPMi provide integrated host firewall management or limit its security controls to proxy/application traffic? This is a material product and privilege-boundary decision, not a separate question about routine firewall validation.
 
-- A — Curated provider coverage: Cloudflare, Amazon Route 53, DigitalOcean, Google Cloud DNS, Azure DNS, Hetzner DNS, OVHcloud, deSEC, DuckDNS, Hurricane Electric DNS and RFC 2136 dynamic DNS updates. Provide guided provider-specific credential configuration, validation and diagnostics. Add other providers only when explicitly justified and approved. Every advertised integration must be qualified against the actual supported provider API; naming a provider here does not establish that qualification has occurred.
-- B — Broad familiar provider coverage: all practically supportable DNS-01 integrations from the selected maintained ACME provider ecosystem, including the providers in A where supported. Preserve familiar NPM/NPMi provider coverage where feasible, use a common provider configuration framework and qualify the actual advertised integrations. Do not claim every upstream plugin is supported solely because it exists. Resolve provider-specific migration and qualification limitations with the owner.
-- C — Another explicitly specified DNS provider inventory or coverage policy.
+- A — Proxy/application security only. Retain approved Access Lists and management trusted-network restrictions, with external host firewall administration left to the operator. Do not manage host firewall rules. This would exclude integrated host firewall functionality from the rebuild.
+- B — Integrated practical firewall management with selectable managed and unmanaged deployment modes. Support hosts directly receiving public traffic and hosts behind upstream routers/NAT, with explicit IPv4/IPv6 handling, application/listener-aware TCP/UDP ingress rules, operator-defined allowed sources, and management-access protection. NPMi manages only its explicitly authorized rule scope, preserves unrelated host and Docker networking rules, and supports validated changes, lockout prevention, recovery and relinquishing management safely. Unmanaged mode leaves the external firewall under operator control and must not claim to enforce host-level filtering. Remain within one application container and the approved selective privilege architecture; no mandatory privileged container, firewall companion, separate agent, or router management is approved by implication.
+- C — Another explicitly specified firewall scope or deployment-mode policy.
 
-Advice only: A is recommended under GOV-002 to keep the supported integrations maintainable and testable while covering major hosted DNS providers, several smaller providers and standards-based DNS updates. B is appropriate if broad existing NPM provider compatibility is more important than limiting the support matrix. Neither option authorizes a specific ACME client, library, external certificate manager, arbitrary executable DNS hook, cloud DNS hosting service or extra container. The exact current provider APIs, availability, upstream library compatibility and any provider-specific limitations must be verified before finalizing the advertised implementation inventory. A missing required provider must be explicitly resolved rather than silently removed. Avoid creating separate feature-scope questions for ordinary credential input, challenge validation or record cleanup, already required by CERT-002 and CERT-008.
+Advice only: B is recommended to preserve useful integrated NPMi firewall functionality for both direct-public and behind-router deployments without requiring all operators to surrender control of their existing firewall. A is appropriate only if host firewall management is intentionally removed from the rebuild. Integrated firewall management requires an enforceable host/network-namespace and privilege boundary; a container-local rule is not necessarily a host firewall rule. Exact firewall backend, required capabilities, supported host/bridge and platform combinations, coexistence with existing rules, ownership model, deployment-mode names/defaults, IPv6 routing implications and failure recovery remain OPEN for focused decisions. If a platform cannot support managed host enforcement within approved constraints, report the limitation and resolve it explicitly; do not silently claim protection or weaken the selective-privilege policy. No general router, VPN, IDS/IPS, enterprise firewall platform or unapproved dependency is proposed.
 
-Acceptance criteria: pending explicit owner choice. Produce an explicit provider inventory, verified provider-specific configuration and credential requirements, real authorized challenge create/propagate/validate/cleanup evidence for each advertised integration, actionable failure reporting, safe secret handling and legacy migration coverage. Unsupported or unqualified providers must not be advertised as verified. No implementation is authorized.
+Acceptance criteria: pending owner choice. Verify actual ingress decisions for IPv4/IPv6 TCP/UDP, management access, permitted and denied sources and applicable network modes. If B is approved, qualify rule ownership, coexistence, external reachability, safe transitions to/from unmanaged mode, failure and lockout recovery, and the actual single-container privilege boundary. Preserve unrelated host networking, Docker connectivity, proxy traffic, existing data and independent administration. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
