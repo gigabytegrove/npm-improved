@@ -778,18 +778,66 @@ Qualify default HTTPS first access, actual certificate identity and trust verifi
 
 ### Q-013 — Runtime privileges and host/Docker access
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Strictly restricted container: no Docker socket, privileged mode or blanket host access; specific capabilities only, with operator or separately approved external lifecycle mechanism.
+- B — Selectively authorized privileges: restricted container by default, with explicitly enabled, narrowly scoped integration for approved lifecycle and host operations.
+- C — Direct Docker daemon access explicitly authorized by the operator, acknowledging its potential root-equivalent host access.
+- D — Fully privileged container.
+- E — Custom permission architecture.
+
+Advice presented: grant only the permissions needed for approved functions, preserving the single-container architecture and avoiding unnecessary access to the host. Low-port binding, network filtering and container lifecycle operations have different privilege requirements. A conventional rootful Docker socket can provide root-equivalent host control, and mounting it read-only does not restrict API operations to reads. Host networking plus NET_ADMIN can affect the host network namespace. In-app updates and integrated firewall management must not be silently sacrificed; their actual permission boundaries and execution mechanisms require separate decisions.
+
+#### Owner's verbatim answer
+
+> Q-013 — My decision: Selectively authorized privileges
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-050 | NPMi MUST operate with restricted runtime privileges by default and receive only the permissions necessary for approved functionality. Every granted capability, host mount, device mapping or elevated execution boundary MUST have a documented functional purpose and explicit owner approval of the applicable mechanism. | Audit the effective runtime capability sets, user identities, mount list, device access, Docker security configuration and operation-to-permission mapping; demonstrate approved functions using the documented permissions. |
+| DEP-051 | Blanket privileged container mode and unrestricted access to the Docker daemon or host filesystem MUST NOT be default requirements. A raw Docker socket MUST NOT be represented as a narrowly scoped or read-only API merely because the socket file is mounted read-only. | Inspect actual Compose definitions, installer output and runtime settings; negative tests verify ordinary application processes cannot perform unapproved Docker or host operations through available integration paths. |
+| DEP-052 | Privileged lifecycle, firewall and other host operations MUST be explicitly authorized and constrained to the approved task, using a separately approved execution boundary. Normal administration, ordinary proxied traffic and unrelated application components MUST NOT receive unrestricted host privileges merely because a specific feature requires elevation. | Review trust boundaries, identities, interfaces and operation allowlists; attempt unapproved operations, malformed requests and access by unauthorized users; demonstrate rejection and absence of unintended host effects. |
+| DEP-053 | Host-network and bridge-network permissions MUST be evaluated against their actual namespace and platform capabilities. Network filtering MUST NOT silently modify unrelated host services, interfaces or Docker-managed policy outside the separately approved firewall scope. | Run isolated host/bridge tests with unrelated listeners, networks and existing firewall rules; compare host state before and after approved operations and injected failures. Detailed firewall policy and execution mechanism remain OPEN. |
+| DEP-054 | Selective privilege restrictions MUST NOT be used to remove or silently weaken approved integrated firewall, in-app update, single-container, portability or recovery requirements. Conflicts or unavailable platform capabilities MUST be reported and resolved through explicit owner decisions rather than hidden fallback behavior. | Cross-reference approved functional requirements, permission availability tests, capability reporting, platform matrix and linked owner-approved resolutions. |
+| DEP-055 | No mandatory permanent extra application container or mandatory firewall/updater sidecar may be introduced as a consequence of the privilege architecture. Any lifecycle handoff, host integration, temporary process or additional infrastructure requires its own explicit decision and must comply with the existing single-container and optional-installer requirements. | Inspect normal operation and lifecycle inventories, direct Compose and installer behavior; review the subsequently approved lifecycle design and test cleanup/recovery behavior. |
+
+#### Scope, restrictions and operational implications
+
+- This approves the selective privilege policy, not any particular Linux capability, user account, UID/GID, privileged executable, rootless mode, Docker socket mount, authorization plugin, socket proxy, host daemon, temporary update helper, service manager or firewall mechanism.
+- Low-port binding, container networking, packet filtering and image replacement are separate privilege problems. Do not grant a broad capability set to solve a narrower problem without a documented proposal and explicit approval.
+- An unrestricted rootful Docker API remains a significant trust boundary even if the socket file itself is read-only or the client process runs as a non-root user. Do not imply that filesystem permissions alone restrict Docker API actions.
+- In native Linux host-network mode, NET_ADMIN can provide control over host-network state. Bridge-mode isolation and Desktop restrictions must be evaluated separately. No capability or permission to change host-wide rules is authorized by this decision alone.
+- A running process cannot complete its own work after its container is stopped. An automatic immutable-image replacement mechanism must therefore be separately designed and approved; this decision neither selects a handoff mechanism nor authorizes removal of in-app updates.
+- The five-architecture portability contract, full core functionality, trusted management access, Admin HTTPS default, independent Go service, common Compose deployment and unified storage requirements remain binding.
+- Exact privilege implementation, process isolation, operation authorization/audit details, secure update mechanism, platform-specific exceptions and recovery behavior remain OPEN.
+- No application code, capability set, host policy, Docker socket access, or running deployment has been changed; no security or runtime testing has been executed.
+
+#### Required verification
+
+Qualify the minimum approved privileges in actual runtime deployments for supported platforms and both networking modes as applicable. Review process identity and effective permissions, approved versus forbidden host operations, protected interfaces, capability discovery, and privilege escalation paths. Exercise unauthorized access, invalid requests, failure during a privileged task, and recovery; verify the independent Admin service and unrelated host services are not unnecessarily affected. Test approved lifecycle and firewall operations when their mechanisms are specified, including the absence of unapproved permanent containers. Record real evidence and resolve unavailable capabilities with the owner. Successful normal operation alone is not evidence of a correctly constrained privilege boundary.
+
+### Q-014 — Internal process supervision and failure recovery
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should the single NPMi application container receive the permissions necessary for its approved features, while limiting the security impact of a compromised management application?
+How should the single NPMi container supervise the independent Go Admin service, NGINX traffic engine and other approved internal application processes?
 
-- A — Restricted container only: no Docker socket, no privileged mode, no blanket host access; grant only specific capabilities needed by approved features. Container replacement and deployment-level changes require the operator or a separately approved external mechanism. Integrated lifecycle and host-level functions must still satisfy later requirements.
-- B — Restricted container by default, with explicitly enabled and narrowly scoped integration for approved lifecycle/host operations. Do not grant unrestricted Docker socket access or privileged mode as the default. Use only necessary capabilities and an explicitly approved execution boundary for operations such as updates or firewall management; where the operation cannot be safely supported, require an explicit owner decision. No mandatory permanent extra application container is authorized.
-- C — Direct Docker daemon access from the application container, explicitly authorized by the operator, to facilitate image replacement and deployment changes. This is a host-trust decision: access to a conventional rootful Docker socket can effectively grant root-equivalent host control. Necessary additional capabilities would still be explicitly selected; blanket privileged mode is not implied.
-- D — Fully privileged application container with broad host/device access. This increases the blast radius and is not necessary merely to operate HTTP/HTTPS reverse proxy listeners.
-- E — Another explicitly specified permission architecture.
+- A — First-party Go supervision integrated into the management application. Go starts and supervises NGINX and approved child processes, handles shutdown and reaping responsibilities, and exposes actual service health. NGINX can be restarted independently; a proxy crash must not stop the Admin service. Simpler component count, but the management process is also responsible for supervision, and its own failure may affect the container/traffic engine.
+- B — Separate, small first-party Go supervisor within the same container, with independent Go Admin and NGINX service processes. The supervisor owns startup, shutdown, signal forwarding, child reaping, bounded restart/backoff and process lifecycle; neither ordinary management nor NGINX failure should by itself terminate the other service. Additional first-party process boundary and implementation responsibility, but stronger service lifecycle separation.
+- C — Established lightweight init/service supervisor (for example s6 or a suitable equivalent) inside the same container, with independent Go Admin and NGINX processes. Uses a third-party runtime component and requires explicit approval of its selection and configuration; may reduce first-party supervision code.
+- D — Another explicitly specified supervision model.
 
-Advice only: B is recommended as the architectural policy. Grant the minimum necessary permissions for each approved function; preserve one application container; keep normal management and NGINX operation isolated from unrestricted host controls. Distinguish low-port binding, network filtering and Docker lifecycle operations: they have different privilege needs. A raw Docker socket is not a narrowly scoped integration, and mounting it read-only does not make its API read-only. Host networking with NET_ADMIN can affect the host network namespace and must be treated accordingly. A later lifecycle decision must resolve the technical requirement that an immutable running container cannot complete its own replacement after stopping; no helper, socket broker, host service, or specific handoff is approved by this question. Do not claim a restricted design provides automatic update or firewall capability until the actual mechanism has been approved and qualified.
+Advice only: B is recommended because it directly supports independent administration during NGINX failure, and allows NGINX traffic to continue when the management process itself fails, provided other dependencies remain available. It also keeps the supervisory component first-party and within the single-container architecture. A is simpler but couples the management process to container lifecycle; C leverages established supervision functionality but introduces another dependency. B requires careful PID 1 behavior, signal handling, process reaping, privilege separation, bounded restart policy and testing. No implementation, new binary, root privilege, restart interval or precise healthcheck policy is approved by this advice.
 
-Acceptance criteria: pending owner choice; define and test the minimum runtime capabilities, actual host exposure, operation authorization, feature behavior, failure isolation and approved lifecycle mechanism on supported environments. No permissions or deployments are changed by this planning question.
+All options must satisfy FND-006–008 and DEP-050–055. Process supervision must not be confused with an updater that replaces the container image; the approved update handoff remains a separate decision. Container-wide, host, database and storage failure handling, recovery controls, exact restart/backoff policy and component health/readiness semantics remain OPEN.
+
+Acceptance criteria: pending explicit owner selection; later qualification must deliberately crash NGINX, the Admin service and approved workers as applicable, inspect process and container lifecycles, verify continued operation of unaffected services where required, test graceful shutdown/reaping and bounded failure recovery, and report actual degraded states rather than falsely declaring the application healthy.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
