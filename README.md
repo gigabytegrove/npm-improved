@@ -38,9 +38,40 @@
 
 ---
 
-> **Current release**
->
-> NPM Improved **[v1.6.13](https://github.com/gigabytegrove/npm-improved/releases/tag/v1.6.13)** is the latest published stable release (October 15, 2026). It adds an explicit opt-in Management HTTPS activation workflow for each physical node, building on certificate setup introduced in v1.6.12. The separate port 81 HTTP recovery listener remains available and must be protected by a firewall or VPN. Earlier v1.6.11 traffic investigation and mobile Control Center capabilities remain included. The `develop` branch remains the active integration branch.
+> **Stable release:** See the [latest published release](https://github.com/gigabytegrove/npm-improved/releases/latest).
+
+## Quick start with Docker
+
+NPM Improved runs on a Linux Docker Engine with Docker Compose v2, using one application container and the host network. No host updater, separate firewall container or source build is required. Keep ports 80 and 443 available and allow management port 81 only from your trusted network.
+
+### Fresh installation
+
+Run as root (or open a root shell with `sudo -i`). This is for a new installation only; it will not overwrite an existing deployment.
+
+```bash
+bash <<'NPMI_INSTALL'
+set -Eeuo pipefail
+umask 077
+docker compose version >/dev/null
+docker info >/dev/null
+test ! -e /opt/npm-improved
+install -d -m 0700 /opt/npm-improved
+cd /opt/npm-improved
+curl -fsSL https://raw.githubusercontent.com/gigabytegrove/npm-improved/v1.8.3/deploy/compose.yaml -o compose.yaml
+printf '%s\n' 'NPM_IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.8.3' 'ADMIN_PORT=81' > .env
+mkdir -p data letsencrypt
+docker compose pull
+docker compose up -d --no-build --wait --wait-timeout 240
+NPMI_INSTALL
+```
+
+Open `http://SERVER-IP:81` from a trusted network to complete setup. Install Docker Engine and Compose first using the [official Docker installation guide](https://docs.docker.com/engine/install/).
+
+### Existing installations
+
+Do not run the fresh installation block over an existing NPMi deployment. The one-time transition from the legacy host updater is provided as a release asset and preserves the existing Compose deployment and persistent storage. Follow the transition instructions in the v1.8.3 release notes. After transition, use Settings → Update.
+
+For existing database deployments and backup guidance, see [DOCKER.md](DOCKER.md).
 
 ## What is NPM Improved?
 
@@ -415,113 +446,6 @@ This protection is useful against application-layer abuse that reaches Nginx. It
 
 [Read the HTTP Protection guide](docs/src/guide/protection.md).
 
-## Quick start with Docker
-
-### One-paste installation (Ubuntu / Debian)
-
-On a **64-bit Ubuntu or Debian Linux server running systemd**, sign in as a user with `sudo` access. **Copy and paste the entire command block into a Bash terminal.** You do not need to install Docker first.
-
-The block installs Docker Engine and Docker Compose from [Docker's official apt repository](https://docs.docker.com/engine/install/) when Docker is missing, installs the other prerequisites, builds NPM Improved from the repository's `develop` branch, configures its native host updater, and starts the SQLite deployment. If Docker is already present, it is not replaced; the block checks for Compose v2 instead.
-
-```bash
-bash <<'NPMI_INSTALL'
-set -Eeuo pipefail
-. /etc/os-release
-if [ "$ID" != ubuntu ] && [ "$ID" != debian ]; then
-  echo 'This install block supports Ubuntu and Debian only.' >&2
-  exit 1
-fi
-if [ ! -d /run/systemd/system ]; then
-  echo 'A Linux host running systemd is required for NPM Improved updates.' >&2
-  exit 1
-fi
-if ! command -v sudo >/dev/null 2>&1; then
-  echo 'Sign in as a user with sudo access before installing.' >&2
-  exit 1
-fi
-sudo -v
-sudo apt-get update
-sudo apt-get install -y ca-certificates curl git python3 iproute2
-
-# Install Docker and Compose from Docker's official apt repository if needed.
-if ! command -v docker >/dev/null 2>&1; then
-  sudo install -m 0755 -d /etc/apt/keyrings
-  sudo curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
-  sudo chmod a+r /etc/apt/keyrings/docker.asc
-  sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null <<DOCKER_SOURCE
-Types: deb
-URIs: https://download.docker.com/linux/$ID
-Suites: $VERSION_CODENAME
-Components: stable
-Architectures: $(dpkg --print-architecture)
-Signed-By: /etc/apt/keyrings/docker.asc
-DOCKER_SOURCE
-  sudo apt-get update
-  sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-fi
-sudo systemctl enable --now docker
-if ! sudo docker compose version >/dev/null 2>&1; then
-  echo 'Docker is present, but Docker Compose v2 is missing. Install the Compose plugin before continuing.' >&2
-  exit 1
-fi
-if [ -e /opt/npm-improved ]; then
-  echo '/opt/npm-improved already exists; installation stopped to protect it.' >&2
-  exit 1
-fi
-sudo git clone --depth 1 --branch develop https://github.com/gigabytegrove/npm-improved.git /opt/npm-improved
-cd /opt/npm-improved
-sudo ./scripts/install-docker sqlite --auto-ports
-admin_port="$(sed -n 's/^ADMIN_PORT=//p' .env | tail -n 1)"
-printf '\nNPM Improved is ready. Open http://YOUR-SERVER-IP:%s\n' "$admin_port"
-NPMI_INSTALL
-```
-
-After it finishes, replace `YOUR-SERVER-IP` with your server's IP address in the printed management URL (usually port **81**). Complete the first-time setup in your browser. The installer uses free alternative host ports if 80, 81, or 443 are already occupied, without stopping other services.
-
-**Security:** Keep the management/recovery port (default **81**) restricted to your trusted network or VPN. Docker-published ports may bypass rules configured with UFW; review [Docker's firewall guidance](https://docs.docker.com/engine/network/packet-filtering-firewalls/) before exposing this host to the internet. Internet-facing HTTP/HTTPS normally require ports 80 and 443, so review any automatically changed port mappings.
-
-### If Docker and Compose are already installed
-
-To install manually without the Docker prerequisite steps:
-
-```bash
-git clone https://github.com/gigabytegrove/npm-improved.git
-cd npm-improved
-sudo ./scripts/install-docker sqlite --auto-ports
-```
-
-The project's installer creates `.env` as needed, verifies Docker and Compose, validates the configured ports, builds the checked-out source, provisions the **native systemd updater** (no permanent helper container), starts the stack, waits for application health, and verifies that the running app is NPM Improved. It preserves existing NPM Improved data on repeat installs.
-
-For database variations, custom port mapping, and backups, see [DOCKER.md](DOCKER.md).
-
-### If ports 80, 81, or 443 are already being used
-
-NPM Improved checks before building and will not stop another service automatically.
-
-To let the installer find and save free host-side ports:
-
-```bash
-./scripts/install-docker sqlite --auto-ports
-```
-
-### MySQL / MariaDB
-
-```bash
-cp .env.example .env
-# Set MYSQL_PASSWORD and MYSQL_ROOT_PASSWORD in .env
-./scripts/install-docker mysql
-```
-
-### PostgreSQL
-
-```bash
-cp .env.example .env
-# Set the PostgreSQL values required by the compose file
-./scripts/install-docker postgres
-```
-
-For storage paths, environment variables, database configuration, port mapping, backups, health checks, and update behavior, see [DOCKER.md](DOCKER.md).
-
 ## Default ports
 
 The normal container-side ports are:
@@ -532,7 +456,7 @@ The normal container-side ports are:
 | **81** | NPM Improved Control Center |
 | **443** | HTTPS web traffic |
 
-The host-side ports can be changed in `.env` when needed.
+The management port can be changed through `ADMIN_PORT` in `.env`. HTTP and HTTPS use the host's ports 80 and 443.
 
 ## Persistent data
 

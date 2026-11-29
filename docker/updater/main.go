@@ -188,6 +188,14 @@ func(o *runtimeOps) Stage(ctx context.Context,tx *transaction)error{
 	var request updateRequest
 	if err:=readJSONFile(requestPath,&request,false);err!=nil{return err}
 	if request.DatabaseEngine!="sqlite"{return errors.New("external database recovery requires a qualified database snapshot adapter")}
+	// Recheck persisted runtime configuration after request authentication.
+	var runtime struct { Engine string }
+	if err:=readJSONFile("/data/database-config.json",&runtime,false);err==nil{
+		if runtime.Engine!="sqlite"{return errors.New("database engine changed before replacement")}
+	}else if !errors.Is(err,os.ErrNotExist){return err}
+	if os.Getenv("DB_MYSQL_HOST")!=""||os.Getenv("DB_POSTGRES_HOST")!=""{
+		if runtime.Engine!="sqlite"{return errors.New("external database engine requires a qualified recovery path")}
+	}
 	if err:=os.Remove(requestPath);err!=nil{return err}
 	old,err:=o.d.image(ctx,o.self.Image);if err!=nil{return err}
 	tx.PreviousImage=old.ID

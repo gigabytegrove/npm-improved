@@ -57,6 +57,7 @@ const clusterSecretDigest = () => {
 
 const recordClusterIdentityCheckpoint = async () => {
 	const row = await settingModel.query().findById("instance-sync");
+	if (!row) return;
 	const identity = assertValidIdentityRecord(row);
 	writeJsonFile(NPMX_IDENTITY_CHECKPOINT_FILE, {
 		format: 1,
@@ -328,8 +329,8 @@ const startReleaseOperation = async (access, release, password, { reinstall = fa
 		completed_at: null,
 		source_version: sourceVersion,
 		target_version: targetVersion,
-		previous_version: sourceVersion,
-		previous_image: null,
+		previous_version: getStatus().previous_version || null,
+		previous_image: getStatus().previous_image || null,
 		target_image: targetImage,
 		target_digest: null,
 		error: null,

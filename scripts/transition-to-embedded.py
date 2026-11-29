@@ -194,6 +194,8 @@ def verify_identity(before, after):
         require(after[1] is not None and before[1]["value"] == after[1]["value"], "NPMX setting changed")
         for key in ("node_id", "role", "primary_url", "public_url", "node_name", "interval_seconds"):
             require(before[1]["meta"].get(key) == after[1]["meta"].get(key), "NPMX identity changed: " + key)
+        peers = lambda row: {p["node_id"] for p in row["meta"].get("peers", []) if p.get("node_id")}
+        require(peers(before[1]) <= peers(after[1]), "NPMX peer membership changed")
     require(before[2] == after[2], "NPMX cluster credential changed")
 
 def database_filename(c, root):
@@ -443,7 +445,7 @@ def migrate(selected):
         for cid in running:
             run("docker", "stop", "-t", "30", cid, timeout=90)
             stopped.append(cid)
-        verify_identity(before, identity(old, dbfile))
+        before = identity(old, dbfile)
         run("tar", "--acls", "--xattrs", "--numeric-owner", "-cpf", recovery, "-C", old.parent, old.name, timeout=3600)
         run("tar", "-tf", recovery, capture=True, timeout=3600)
         print("Verified recovery archive:", recovery, flush=True)
@@ -452,6 +454,12 @@ def migrate(selected):
         changed = True
         os.chown(ROOT, 0, 0)
         os.chmod(ROOT, 0o700)
+        if before[1] is not None:
+            checkpoint = ROOT / "data/npmx-update-identity-checkpoint.json"
+            atomic(checkpoint, (json.dumps({"format": 1, "identity": before[1],
+                "secret_digest": before[2], "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n").encode())
+            owner = (ROOT / "data").stat()
+            os.chown(checkpoint, owner.st_uid, owner.st_gid)
         atomic(ROOT / "compose.yaml", (json.dumps(candidate, indent=2) + "\n").encode())
         atomic(ROOT / ".env", candidate_env((ROOT / ".env").read_text(), image).encode())
         preview = model(ROOT, NAME, [ROOT / "compose.yaml"], ROOT / ".env")
@@ -484,6 +492,7 @@ def migrate(selected):
         require(new["Id"] != c["Id"] and labels(new).get(LABEL) == "self-contained-host", "Wrong replacement container")
         health(new["Id"], VERSION, embedded=True)
         verify_identity(before, identity(ROOT, dbfile))
+        require(not (ROOT / "data/npmx-update-identity-checkpoint.json").exists(), "NPMX identity checkpoint not reconciled")
         # The candidate cannot accept mutation APIs before this point. Enable
         # automatic restarts and publish the commit before releasing it.
         policy = c["HostConfig"].get("RestartPolicy") or {"Name": "unless-stopped"}
@@ -525,7 +534,7 @@ def migrate(selected):
                 print("Failed replacement retained at:", failed, file=sys.stderr)
             if renamed:
                 run("docker", "rename", c["Id"], old_name)
-            for cid in reversed(stopped):
+            for cid in stopped:
                 run("docker", "start", cid)
             if active_watchers:
                 run("systemctl", "start", *active_watchers)

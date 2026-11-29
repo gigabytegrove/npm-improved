@@ -41,7 +41,7 @@ services:
     healthcheck:
       test: ["CMD", "/usr/bin/check-health"]
       interval: 10s
-      timeout: 3s
+      timeout: 8s
       retries: 12
       start_period: 30s
     stop_grace_period: 30s
