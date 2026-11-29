@@ -509,17 +509,64 @@ Build the same source revision for each architecture; inspect artifact provenanc
 
 ### Q-008 — Installation and deployment experience
 
+Date: 2026-11-29
+Status: APPROVED for Docker Compose and an optional standard/guided installer; exact installer mode semantics and standalone docker run support remain OPEN following the owner's clarification.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Standard Docker deployment only: Docker Compose and docker run.
+- B — Optional guided installer plus standard Docker deployment.
+- C — Mandatory NPMi installer.
+- D — Custom installation requirements.
+
+Advice presented: provide official Compose definitions, a direct docker run command and an optional guided installer for prerequisite checks, network selection, storage configuration and initial deployment. All use the same prebuilt image. No particular Linux distribution, fixed host directory, source compilation or additional permanent application containers. Third-party container manager compatibility requires actual testing.
+
+#### Owner's verbatim answers, in chronological order
+
+> Q-008 — My decision: Optional guided installer + standard Docker deployment
+
+Owner's subsequent clarification, before the decision was committed:
+
+> needs to be compose and standard/guided installer
+
+The clarification governs the final interpretation. Docker Compose and the standard/guided installer are expressly required. Standalone docker run was part of the original option but was not named in the clarification; do not assume it has been either retained or prohibited. Q-008A will resolve that distinction and the intended installer modes.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-016 | NPMi MUST provide official, complete Docker Compose deployment definitions and an optional standard/guided installer. Neither deliverable may be omitted or replaced by another deployment format without explicit owner approval. | Publish complete deployment artifacts and independently execute both direct Compose deployment and the installer. |
+| DEP-017 | The installer MUST remain optional; direct Docker Compose installation and ordinary operation MUST work without it. The installer MUST NOT become a mandatory runtime service or exclusive deployment owner. | Install and operate through Compose without installer processes or artifacts; inspect runtime inventory. The update mechanism remains a separate decision. |
+| DEP-018 | The installer MUST support prerequisite checks, network-mode selection, persistent storage configuration and initial deployment as described in option B. It MUST distinguish fresh deployments from existing installations and MUST NOT silently overwrite or reinitialize existing persistent state. | Exercise valid installation, prerequisite failures, port/storage conflicts, existing-install detection and preservation of data. Specific migration workflows and standard/guided mode semantics remain OPEN. |
+| DEP-019 | All approved installation paths MUST deploy the same official prebuilt NPMi image for the selected release and platform, without normal-install source compilation or mandatory additional application containers. | Compare release identity across equivalent deployments; execute installation from published images without build tooling and inspect the container inventory. |
+| DEP-020 | Installation MUST remain portable across approved Docker platforms and MUST NOT require a particular Linux distribution, hardcoded physical host, fixed host directory or specific container-management UI. | Qualify configurable locations, supported network modes and representative environments; document tested compatibility rather than claiming unverified support. |
+| DEP-021 | Installation MUST satisfy the previously approved host-default/bridge-alternative networking, single-container architecture, five-architecture distribution, and data-preservation requirements. | Cross-reference DEP-001–015 and LOCK-001/004/005; verify equivalent core operation and explicitly approved platform exceptions. |
+
+#### Scope, restrictions and operational implications
+
+- The owner's final clarification explicitly requires Compose and a standard/guided installer. Whether standard and guided refer to two modes within one installer is OPEN and will be confirmed rather than guessed.
+- No custom installer language, command-line syntax, prompt sequence, unattended flags, deployment path, root/service-manager dependency or Docker API privilege is approved by this decision.
+- Standalone docker run support remains OPEN following the clarification. Do not treat a standalone command as a required third deliverable or prohibit its use until the owner resolves it.
+- Portainer, Dockge, Dokploy and NAS container managers may consume standard Compose definitions where compatible; specific supported products and versions require evidence.
+- Normal installations use prebuilt releases. Existing installation migration, backup, update, rollback and security privileges are separate decisions.
+- No application code, installer, image, or deployment has been created or tested by recording this decision.
+
+#### Required verification
+
+Execute direct Compose and installer deployments with official images, each supported network mode and applicable platform prerequisites. Verify fresh-install safety, cancellation/error reporting, persistence, no mandatory installer service, and equivalent core operation. Specific test cases for standard and guided behavior will be derived from Q-008A. Record actual runtime evidence rather than treating this documentation as implementation.
+
+### Q-008A — Standard/guided installer behavior and standalone deployment
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should customers install NPMi 2.0 from its official prebuilt container images?
+Proposal (advice only): use Docker Compose as the common deployment contract. Provide direct Compose installation and one optional installer with two modes: Standard (minimal interaction using documented defaults) and Guided (interactive selection of supported networking, storage and other deployment settings). Both modes generate or use the same Compose-based deployment rather than implementing a second lifecycle system. Standalone docker run is not a separate officially maintained installation method unless the owner explicitly retains it.
 
-- A — Standard Docker Compose and docker run deployment only, with complete official examples and documented persistent storage, network modes and prerequisites. Customers create their deployments using their preferred Docker management tool.
-- B — A guided optional installer plus standard Docker Compose and docker run support. The installer automates deployment configuration and preflight, but does not become a mandatory runtime service or restrict portability. Both manual and guided paths deploy the same application image.
-- C — Mandatory NPMi installer that owns the deployment configuration and lifecycle; arbitrary manual Docker deployments are not an officially supported path.
-- D — Another explicitly specified installation model.
+- A — Direct Compose plus one installer with Standard and Guided modes; no separately maintained docker run installation method.
+- B — Same as A, plus officially documented and independently qualified standalone docker run support.
+- C — A different interpretation of standard/guided installer, specified by the owner.
 
-Advice only: B offers an easy first installation while retaining standard Docker portability for servers, NAS platforms, Docker Desktop and existing container-management environments. Avoid requiring a particular distribution, shell or hardcoded host path for all installations; a platform-appropriate installer may be provided where practical, with documented Compose and docker run alternatives. The installation process should distinguish fresh deployment from migration and validate prerequisites rather than overwrite existing data. Exact installer formats, prompts, defaults, storage paths, privileges and in-app lifecycle management remain OPEN. No specific installer implementation or required host service is approved by this advice.
-
-Acceptance criteria: pending explicit owner choice. The approved deployment paths must use the same prebuilt application images, honor the single-container requirement, and be independently qualified on supported platforms. No source build may be required for normal installation under LOCK-004.
+Advice only: A avoids maintaining parallel deployment contracts and keeps the installer optional, while retaining compatibility with Compose-capable management tools. B adds manual deployment flexibility at the cost of additional installation/update qualification. A does not prohibit ordinary Docker commands for inspecting or administering containers. Exact defaults, required options, unattended support, and lifecycle/update behavior remain open.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
