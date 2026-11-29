@@ -3,9 +3,11 @@ ARG BASE_IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.4.0
 FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS firewall-builder
 ARG TARGETOS
 ARG TARGETARCH
+ARG TARGETVARIANT
 WORKDIR /src
 COPY docker/firewall/main.go docker/firewall/main_test.go ./
 RUN CGO_ENABLED=0 go test main.go main_test.go \
+    && if [ "$TARGETARCH" = "arm" ]; then export GOARM="${TARGETVARIANT#v}"; fi \
     && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/npm-firewall-agent main.go
 
 FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS updater-builder
@@ -87,7 +89,7 @@ COPY docker/rootfs/ /
 RUN rm -f /etc/nginx/conf.d/dev.conf /etc/nginx/conf.d/production.conf \
     && apt-get update && apt-get install -y --no-install-recommends nftables procps rsync \
     && rm -rf /var/lib/apt/lists/* \
-    && chmod 0755 /etc/s6-overlay/s6-rc.d/firewall/run \
+    && chmod 0755 /etc/s6-overlay/s6-rc.d/firewall/run /etc/s6-overlay/s6-rc.d/updater/run \
     && command -v nft
 COPY --from=updater-builder /out/npm-improved-updater /usr/local/bin/npm-improved-updater
 COPY --from=firewall-builder /out/npm-firewall-agent /usr/local/bin/npm-firewall-agent

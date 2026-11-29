@@ -1,3 +1,4 @@
+import { afterActivation } from "./lib/update-activation.js";
 import { installPlugins } from "./lib/certbot.js";
 import { startInstanceSecurityReconciler } from "./internal/instance-security.js";
 import { startDynamicDNS } from "./lib/dynamic-dns.js";
@@ -36,7 +37,7 @@ const setupDefaultUser = async () => {
 	const userIsetup = await isSetup();
 	if (!userIsetup) {
 		// Create a new user and set password
-		logger.info(`Creating a new user: ${initialAdminEmail} with password: ${initialAdminPassword}`);
+		logger.info("Creating configured initial administrator.");
 
 		const data = {
 			is_deleted: 0,
@@ -214,4 +215,15 @@ const setupDisasterRecoveryBackups = () => {
 	return Promise.resolve();
 };
 
-export default () => setupDefaultUser().then(setupDefaultSettings).then(setupCertbotPlugins).then(setupLogrotation).then(setupDisasterRecoveryBackups).then(() => { startInstanceSecurityReconciler(); startDynamicDNS(); });
+export default async () => {
+	await setupDefaultUser();
+	await setupDefaultSettings();
+	await setupCertbotPlugins();
+	// Firewall reconciliation is required for candidate health. Network
+	// changes, scheduled backups and certificate side effects wait for commit.
+	startInstanceSecurityReconciler();
+	afterActivation(() => {
+		Promise.resolve().then(setupLogrotation).then(setupDisasterRecoveryBackups)
+			.then(startDynamicDNS).catch((error) => logger.error("Startup maintenance failed:", error));
+	});
+};

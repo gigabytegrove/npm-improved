@@ -132,8 +132,19 @@ func applyPolicy(p policy) error {
 }
 
 func releasePolicy() error {
-  if err := runNft("", "list", "table", "inet", tableName); err != nil { return nil }
-  return runNft("", "delete", "table", "inet", tableName)
+  // Distinguish an absent table from a failed kernel query. A permission
+  // error must never be reported as successful removal.
+  output, err := exec.Command("nft", "-j", "list", "tables").Output()
+  if err != nil { return fmt.Errorf("unable to inspect firewall tables: %w", err) }
+  var doc struct { Nftables []struct { Table *struct { Family string; Name string } } }
+  if err := json.Unmarshal(output, &doc); err != nil { return err }
+  for _, item := range doc.Nftables {
+    if item.Table != nil && item.Table.Family == "inet" && item.Table.Name == tableName {
+      if err := runNft("", "delete", "table", "inet", tableName); err != nil { return err }
+      return runNft("", "list", "tables")
+    }
+  }
+  return nil
 }
 
 func parseDroppedPackets(data []byte) (uint64, uint64) {

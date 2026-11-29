@@ -99,7 +99,7 @@ func writeStatus(tx transaction,state,message,detail string)error{
 	v["error"]=nil;v["completed_at"]=nil
 	if detail!=""{v["error"]=detail}
 	if state=="completed"||state=="rolled_back"||state=="failed"{v["completed_at"]=timestamp()}
-	if state=="completed"{
+	if state=="completed" && tx.Action!="restart"{
 		v["previous_image"]=tx.PreviousImage;v["previous_version"]=tx.SourceVersion
 		if tx.TargetReference!=""{v["target_image"]=tx.TargetReference}
 		if tx.TargetDigest!=""{v["target_digest"]=tx.TargetDigest}
@@ -187,13 +187,13 @@ func(o *runtimeOps) Stage(ctx context.Context,tx *transaction)error{
 	// the actual database mode here before allowing filesystem-only recovery.
 	var request updateRequest
 	if err:=readJSONFile(requestPath,&request,false);err!=nil{return err}
-	if request.DatabaseEngine!="sqlite"{return errors.New("external database recovery is not yet qualified by the embedded updater")}
+	if request.DatabaseEngine!="sqlite"{return errors.New("external database recovery requires a qualified database snapshot adapter")}
 	if err:=os.Remove(requestPath);err!=nil{return err}
 	old,err:=o.d.image(ctx,o.self.Image);if err!=nil{return err}
 	tx.PreviousImage=old.ID
 	switch tx.Action{
 	case "restart":
-		tx.TargetImage=old.ID;tx.TargetReference=stringValue(o.self.Config["Image"])
+		tx.TargetImage=old.ID;tx.TargetReference=old.ID
 	case "rollback":
 		var last transaction
 		if err=readJSONFile(lastPath,&last,true);err!=nil{return errors.New("no verified local rollback image is recorded")}
@@ -272,8 +272,13 @@ func syncTree(ctx context.Context,source,destination string,restore bool)error{
 }
 func(o *runtimeOps) Snapshot(ctx context.Context,tx transaction)error{
 	if err:=assertQuiescent();err!=nil{return err}
-	if err:=os.Mkdir(snapshotPath,0700);err!=nil{return err}
-	if err:=atomicFile(snapshotPath+"/transaction",[]byte(tx.ID+"\n"),0600,0,0);err!=nil{return err}
+	// Create the marker in a private temporary directory and publish it
+	// atomically, so an interrupted snapshot is always identifiable.
+	stage,err:=os.MkdirTemp(projectMount,".npmi-recovery-stage-");if err!=nil{return err}
+	defer os.RemoveAll(stage)
+	if err=atomicFile(stage+"/transaction",[]byte(tx.ID+"\n"),0600,0,0);err!=nil{return err}
+	if _,err=os.Lstat(snapshotPath);!errors.Is(err,os.ErrNotExist){return errors.New("an unresolved recovery snapshot already exists")}
+	if err=os.Rename(stage,snapshotPath);err!=nil{return err}
 	for _,name:=range []string{"data","letsencrypt"}{
 		if err:=os.Mkdir(snapshotPath+"/"+name,0700);err!=nil{return err}
 		src:="/data/";if name=="letsencrypt"{src="/etc/letsencrypt/"}
@@ -388,7 +393,7 @@ func(o *runtimeOps) FinishRollback(ctx context.Context,tx transaction)error{
 		return o.Save(tx)
 	}
 	state:="failed";message:="Update failed; the running application was retained."
-	if tx.QuiesceStarted||tx.CandidateMayExist{
+	if tx.QuiesceStarted||tx.CandidateMayExist||tx.Restored{
 		state="rolled_back";message="Previous application restored and verified."
 	}
 	if err:=writeStatus(tx,state,message,tx.Failure);err!=nil{return err}
@@ -400,11 +405,11 @@ func(o *runtimeOps) FinishCommitted(ctx context.Context,tx transaction)error{
 	if o.self.ID!=tx.Incoming{return errors.New("only the incoming instance can complete replacement")}
 	if err:=waitHealthy(ctx,o.d,tx.Incoming,tx.TargetVersion);err!=nil{return err}
 	if err:=o.d.stopRemove(ctx,tx.Outgoing);err!=nil{return err}
-	if err:=atomicJSON(lastPath,tx,0600,0,0);err!=nil{return err}
-	if err:=writeStatus(tx,"completed","NPM Improved replacement completed and verified.","");err!=nil{return err}
+	if tx.Action!="restart"{if err:=atomicJSON(lastPath,tx,0600,0,0);err!=nil{return err}}
 	if err:=cleanSnapshot(tx);err!=nil{return err}
 	if err:=removeIfExists(requestPath);err!=nil{return err}
 	if err:=markActivated();err!=nil{return err}
+	if err:=writeStatus(tx,"completed","NPM Improved replacement completed and verified.","");err!=nil{return err}
 	return removeIfExists(journalPath)
 }
 func markActivated()error{
