@@ -601,17 +601,60 @@ Qualify all three installation experiences with published images, each approved 
 
 ### Q-009 — Persistent storage and deployment layout
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option C.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Single unified bind-mounted data directory.
+- B — Separate application data and certificate mounts.
+- C — Unified storage with bind mount and named volume support; configurable bind mount is the default.
+- D — Custom storage architecture.
+
+Advice presented: one unified persistent data root simplifies storage discovery, portability, recovery and migration. A configurable bind-mounted directory provides direct host access; Docker-managed named volumes provide an alternative for environments where host paths are inconvenient. Consistent database backups still require appropriate snapshot or export procedures, not indiscriminate copying of live database files. Example directory layouts were illustrative only.
+
+#### Owner's verbatim answer
+
+> Q-009 — My decision: Unified storage with bind mount and named volume support
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-027 | NPMi MUST use one unified logical persistent application data root, mounted at a stable internal container path, with documented organization for application state, certificates, configuration, backups, logs, analytics, security and cluster state as applicable to approved features. No additional mandatory persistent application-data mount may be introduced without explicit owner approval. | Inspect deployment definitions, runtime mounts and data inventory; recreate the container and verify every required category of durable state survives. |
+| DEP-028 | NPMi MUST officially support both a configurable host bind mount and a Docker-managed named volume as alternative ways to mount the same unified data root. The internal storage layout and core application behavior MUST remain equivalent. | Deploy with both storage methods; compare effective internal layouts and exercise equivalent core features and persistence. |
+| DEP-029 | A configurable host bind-mounted directory MUST be the default storage method. A named volume MUST be an explicitly selectable supported alternative, including in the approved Compose and installer experiences. No fixed physical host path is authorized. | Verify Standard defaults, Guided selection and direct Compose definitions for both storage modes. |
+| DEP-030 | Backup, restore, migration, container recreation, update and rollback MUST preserve the unified persistent state in both approved storage modes; named-volume users MUST NOT be required to switch to a bind mount to perform ordinary supported lifecycle operations. | Exercise consistent backup/restore, recreation and approved update/rollback and migration workflows for both modes; compare data and identity before and after. |
+| DEP-031 | Unified storage MUST NOT weaken secret protection or data preservation. The application MUST detect inaccessible or incompatible storage and MUST NOT silently substitute an empty data root, reset configuration or expose private keys and credentials through file-serving or backup interfaces. | Test missing/unwritable mounts, ownership failures, container restart/recreation and unauthorized access to sensitive data. Verify errors do not destroy or replace prior state. |
+
+#### Scope, restrictions and operational implications
+
+- Separate required application-data and certificate mounts are not the approved 2.0 storage architecture. Existing 1.x separate mounts remain legacy migration inputs and must be preserved under LOCK-005 until an approved migration succeeds.
+- A single logical data root does not mean a single database file or a flat, unstructured directory. Organize state by purpose; the example subdirectory names in the question are not approved fixed paths.
+- The unified root covers persistent local application state; it does not preselect a database engine or disallow a separately approved external database or backup destination.
+- Additional non-data mounts for approved host integration, device access or runtime privileges are separate decisions. This choice does not authorize Docker socket access or unrestricted host filesystem access.
+- Exact internal mount path, default host path, volume name, directory names, ownership/UID/GID model, filesystem prerequisites, temporary staging, external database placement, backup consistency mechanism and retention are OPEN.
+- No named-volume support or bind-mount implementation has been built or tested. No existing storage has been moved or altered.
+
+#### Required verification
+
+Use the same release image and equivalent settings for a bind-mounted deployment and a named-volume deployment. Verify initialization, restart, removal and recreation of the application container without removing storage, persistence of all approved durable state, ownership/access errors, recovery and the approved lifecycle operations. Exercise backup/restore and legacy import without assuming a host-visible named-volume path or copying an inconsistent live database. Record actual runtime evidence, including cross-platform filesystem limitations and any explicitly approved exceptions.
+
+### Q-010 — Listener ports and address binding
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should NPMi persist application data, certificates, configuration and other durable state across container replacement?
+How should NPMi configure its HTTP, HTTPS and independent administration listeners?
 
-- A — One configurable host data directory mounted at one stable container path. Organize application state, certificates, generated configuration, backups and retained logs into documented subdirectories; no additional required persistent mounts.
-- B — Separate configurable bind mounts for application data and certificate material, consistent with familiar NPM/NPMi deployment conventions, with other persistent state organized under the application data mount.
-- C — Support both A and Docker-managed named volumes, with one unified internal storage layout and a configurable bind-mounted directory as the default. The named-volume alternative must offer equivalent documented backup, restore, migration and update behavior.
-- D — Another explicitly specified storage contract.
+- A — Fixed HTTP 80, HTTPS 443 and Admin 81 internally. Host networking uses these fixed host ports; bridge deployments can change published host ports through Compose.
+- B — Default HTTP 80, HTTPS 443 and Admin 81, with all three configurable as part of deployment settings in either approved network mode. Support selectable local listener addresses for deployments with multiple IPs/interfaces, subject to actual network namespace capabilities. Preserve independent administration and existing configuration when settings change.
+- C — Default HTTP 80 and HTTPS 443, fixed traffic listener ports internally, with configurable independent Admin port and address binding. Bridge host mappings remain configurable.
+- D — Another explicitly specified listener policy.
 
-Advice only: C is recommended. A single logical data root simplifies portability, backup coverage and migration, while supporting named volumes accommodates Docker environments where host bind paths are inconvenient. Do not confuse a single persistent root with one unstructured directory or assume all data can safely be copied while live. Imported NPM/NPMi data and certificates may originate in separate paths; the migration contract must explicitly preserve them. Secrets must have appropriate permissions and must not be exposed through backup or file-serving features. Backup destination, retention, database location, temporary staging, log limits and external storage support remain separate decisions. No exact host path, internal mount path, volume name or filesystem format is approved by this advice.
+Advice only: B is recommended because it supports dedicated proxy servers, parallel test instances, port conflicts and hosts with multiple assigned public/private addresses without maintaining distinct images or forcing a different network mode. Host networking requires actual local address availability; bridge-mode host IP binding is a deployment-level publication setting, not an assumed container interface address. Traffic listeners and the independent Go Admin listener must be independently configurable without routing admin through NGINX. Configuring a port or bind address does not itself authorize public management exposure. Defaults for bind addresses, management allowlists, admin TLS, automated runtime reconfiguration, conflict handling, stream listener policy, and required firewall/Docker privileges remain OPEN.
 
-Acceptance criteria: pending owner choice; verify persistent state, ownership, restart, recreation, upgrade, rollback, backup and restore across all approved storage paths and supported environments. No storage migration or destructive operation is authorized by this planning question.
+Acceptance criteria: pending explicit owner answer. Later qualification must verify actual listener bindings, default ports, alternative ports, address availability, collision handling, mode-specific publication and independent management access during proxy failure. No deployment or network change is authorized by this question.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
