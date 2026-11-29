@@ -13,6 +13,25 @@ Target branch: 2.0. Existing 1.x code is retained initially as a reference, not 
 - Complete the product/architecture Q&A and obtain owner approval of the consolidated requirements before starting the 2.0 implementation. This register is the authoritative 2.0 requirements file once approved; historical documentation is evidence, not overriding authority.
 - Keep 1.x production branches, releases and live installations separate. No destructive migration, deployment or publication during planning.
 
+### Owner approval authority — GOV-001 (APPROVED, mandatory)
+
+Owner's explicit instruction, 2026-11-29:
+
+> Well you will need to heavily document my answers as requirements, not just suggestions. Unless I explicitly approved, your recommendations are just advice, never approved.
+
+The owner's explicit decisions are binding requirements, not suggestions. Every answer must be documented in this branch before proceeding to the next decision. Preserve the owner's exact wording verbatim, then translate it into individually numbered, testable MUST / MUST NOT requirements, including scope, exceptions, operational behavior, failure behavior, dependencies and acceptance criteria where applicable. Do not invent missing details: mark them OPEN and ask a follow-up. Where normalization changes or extends the meaning, seek explicit approval before treating the change as binding.
+
+Each decision entry must include:
+- Question ID, date, question and all relevant presented options.
+- Owner's verbatim answer, including qualifications and exclusions.
+- Status: OPEN, PROPOSED (assistant advice only), APPROVED (explicit owner authorization), REJECTED, or SUPERSEDED (linked to a new explicitly approved decision).
+- Requirement IDs and normative wording traceable directly to the answer.
+- Explicitly prohibited alternatives, unresolved details and affected previously approved requirements.
+- Observable acceptance criteria, required test evidence, and implementation/verification status tracked separately from approval.
+- For any later change: the prior decision, exact proposed change, reason and explicit owner authorization; never silently revise an approved requirement.
+
+An explicit selection of a clearly stated option approves only that option and its stated scope, not adjacent recommendations. Silence, default selections, ambiguous replies, assistant advice, prior assistant-generated plans, historical code behavior, technical convenience, and passing tests are never approval. Do not proceed with an implementation choice that lacks authorization when it affects an approved requirement or product/architecture decision. The owner is the final decision authority. This approval rule takes precedence over any conflicting inherited documentation or planning assumptions.
+
 ## Existing explicit constraints (carried forward; implementation details still subject to Q&A)
 
 | ID | Requirement |
