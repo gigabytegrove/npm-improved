@@ -510,7 +510,7 @@ Build the same source revision for each architecture; inspect artifact provenanc
 ### Q-008 — Installation and deployment experience
 
 Date: 2026-11-29
-Status: APPROVED for Docker Compose and an optional standard/guided installer; exact installer mode semantics and standalone docker run support remain OPEN following the owner's clarification.
+Status: APPROVED for Docker Compose and an optional standard/guided installer; installer modes and standalone docker run scope resolved by Q-008A below.
 Implementation status: NOT STARTED.
 Verification status: NOT TESTED.
 
@@ -559,14 +559,59 @@ Execute direct Compose and installer deployments with official images, each supp
 
 ### Q-008A — Standard/guided installer behavior and standalone deployment
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Direct Docker Compose deployment plus one optional installer with Standard and Guided modes, without a separately maintained standalone docker run installation method.
+- B — Everything in A, plus officially documented and independently qualified standalone docker run support.
+- C — Different installer behavior, specified by the owner.
+
+Advice presented: maintain a single Compose-based deployment contract to reduce installation, troubleshooting, migration and update complexity. Direct Compose users download and configure the official definition. Standard installation uses documented defaults, minimal interaction, prerequisite checks and deployment. Guided installation permits interactive customization of networking, ports, storage, database configuration and other approved deployment settings. Both installer modes deploy the same official image through Compose.
+
+#### Owner's verbatim answer
+
+> Q-008A — My decision: Compose + Standard/Guided installer
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-022 | Docker Compose MUST be the common official deployment contract for direct installation, Standard installation and Guided installation. The installer MUST generate or use the same Compose-based deployment rather than introducing a parallel deployment architecture. | Compare resolved Compose configuration and image identity for equivalent settings across the three installation experiences; inspect persistent resources and runtime service inventories. |
+| DEP-023 | The optional installer MUST offer Standard mode, providing a quick installation with documented defaults, minimal operator interaction, automatic prerequisite checks and deployment. | Execute a fresh Standard installation; verify documented defaults, prerequisite reporting, successful deployment and independent management access. |
+| DEP-024 | The same optional installer MUST offer Guided mode, allowing interactive customization of supported network mode, listener ports, persistent storage, database configuration and other approved deployment settings. | Exercise every approved guided option and verify generated configuration matches the operator's selections and passes runtime validation. |
+| DEP-025 | Direct Docker Compose installation MUST remain independently documented and operational without first running the installer. Standalone docker run MUST NOT be maintained as a separate official installation contract unless the owner subsequently approves it. Ordinary Docker administration commands are not prohibited. | Deploy using only official Compose artifacts and documented prerequisites; inspect documentation and release qualification matrix for the approved installation scope. |
+| DEP-026 | Standard, Guided and direct Compose deployments MUST preserve the same approved application features, single-container design, image distribution and platform compatibility requirements. The choice of installation experience MUST NOT create a different application edition or arbitrary feature restrictions. | Compare functional qualification results across installation paths, using the same image and equivalent settings; verify any platform-specific exception has owner approval. |
+
+#### Scope and restrictions
+
+- Q-008A resolves the standalone docker run and installer-mode uncertainties identified in Q-008. The two officially supported deployment mechanisms are direct Compose and one optional installer with two operating modes.
+- Standard mode is not authorization to invent default ports, storage paths, credentials, database settings or privileges. Previously approved defaults apply; remaining defaults are OPEN.
+- Guided mode may expose only supported, approved configuration choices. It must not silently provision an unapproved database service, change host security policy, or require a platform-specific deployment architecture.
+- Exact installer language, command syntax, unattended configuration support, distribution mechanism, persistent path layout, database defaults, upgrade behavior and privilege model remain OPEN.
+- DEP-016–021 and all prior networking, platform, data preservation and single-container requirements remain binding.
+- No code, installer artifacts or deployment changes have been made; no runtime verification is claimed.
+
+#### Required verification
+
+Qualify all three installation experiences with published images, each approved network mode and applicable supported platforms. Exercise missing prerequisites, invalid input, port collisions, inaccessible storage, existing-install detection and cancellation/failure behavior. Verify no existing data is silently overwritten, and no permanent installer or extra application container is introduced. Compare effective configuration and functional behavior for equivalent deployments. Record real installation and runtime evidence.
+
+### Q-009 — Persistent storage and deployment layout
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Proposal (advice only): use Docker Compose as the common deployment contract. Provide direct Compose installation and one optional installer with two modes: Standard (minimal interaction using documented defaults) and Guided (interactive selection of supported networking, storage and other deployment settings). Both modes generate or use the same Compose-based deployment rather than implementing a second lifecycle system. Standalone docker run is not a separate officially maintained installation method unless the owner explicitly retains it.
+How should NPMi persist application data, certificates, configuration and other durable state across container replacement?
 
-- A — Direct Compose plus one installer with Standard and Guided modes; no separately maintained docker run installation method.
-- B — Same as A, plus officially documented and independently qualified standalone docker run support.
-- C — A different interpretation of standard/guided installer, specified by the owner.
+- A — One configurable host data directory mounted at one stable container path. Organize application state, certificates, generated configuration, backups and retained logs into documented subdirectories; no additional required persistent mounts.
+- B — Separate configurable bind mounts for application data and certificate material, consistent with familiar NPM/NPMi deployment conventions, with other persistent state organized under the application data mount.
+- C — Support both A and Docker-managed named volumes, with one unified internal storage layout and a configurable bind-mounted directory as the default. The named-volume alternative must offer equivalent documented backup, restore, migration and update behavior.
+- D — Another explicitly specified storage contract.
 
-Advice only: A avoids maintaining parallel deployment contracts and keeps the installer optional, while retaining compatibility with Compose-capable management tools. B adds manual deployment flexibility at the cost of additional installation/update qualification. A does not prohibit ordinary Docker commands for inspecting or administering containers. Exact defaults, required options, unattended support, and lifecycle/update behavior remain open.
+Advice only: C is recommended. A single logical data root simplifies portability, backup coverage and migration, while supporting named volumes accommodates Docker environments where host bind paths are inconvenient. Do not confuse a single persistent root with one unstructured directory or assume all data can safely be copied while live. Imported NPM/NPMi data and certificates may originate in separate paths; the migration contract must explicitly preserve them. Secrets must have appropriate permissions and must not be exposed through backup or file-serving features. Backup destination, retention, database location, temporary staging, log limits and external storage support remain separate decisions. No exact host path, internal mount path, volume name or filesystem format is approved by this advice.
+
+Acceptance criteria: pending owner choice; verify persistent state, ownership, restart, recreation, upgrade, rollback, backup and restore across all approved storage paths and supported environments. No storage migration or destructive operation is authorized by this planning question.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
