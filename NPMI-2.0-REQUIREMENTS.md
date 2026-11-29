@@ -1398,16 +1398,58 @@ Execute real authorization tests for disjoint Inside/Outside grants, no grant, e
 
 ### Q-023 — Redirection Host functionality
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Familiar practical Redirection Hosts: multiple source domains, HTTP/HTTPS destination URL, standard redirect status codes 301, 302, 303, 307 and 308, optional path/query preservation, certificate selection and Force SSL where applicable.
+- B — Expanded conditional redirection functionality: all of A plus conditional path/regex, header and query matching and multiple destinations.
+- C — Custom redirection requirements.
+
+Advice presented: retain straightforward domain redirects with configurable status codes and path preservation without building an extensive conditional redirection engine. The interactive URL example was illustrative, not a fixed configuration or approved visual design.
+
+#### Owner's verbatim answer
+
+> Q-023 — My decision: Familiar practical Redirection Hosts
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-085 | NPMi MUST retain a dedicated Redirection Hosts category supporting multiple source domain names per object and a validated HTTP or HTTPS destination URL. Ordinary redirects MUST NOT require a reverse-proxy upstream or raw NGINX directives. | Create a redirect for several source names; issue real HTTP/HTTPS requests and verify the configured destination, correct matching and absence of unintended proxy forwarding. |
+| PRX-086 | Redirection Hosts MUST provide selectable HTTP status codes 301, 302, 303, 307 and 308, with understandable descriptions of permanent versus temporary behavior and method-preserving semantics. The selected code MUST be the actual HTTP response status. | Request each configured redirect and inspect the response status and Location header; exercise representative GET and POST requests and verify documented client-facing redirect semantics without claiming control over arbitrary client behavior. |
+| PRX-087 | Redirection Hosts MUST offer an explicit option to preserve the incoming path and query string in the destination. When disabled, requests MUST use the configured destination URL without appending the incoming path or query. Enabled behavior MUST be predictable and validated; exact joining behavior for destination URLs already containing paths or queries remains OPEN. | Exercise both settings with ordinary and encoded paths, query strings, and destination URLs with existing components once their semantics are approved; verify actual Location values and rejection of unsafe or ambiguous inputs. |
+| PRX-088 | Redirection Hosts MUST support certificate selection and Force SSL where applicable, consistent with the later approved certificate lifecycle and listener requirements. Source-side HTTPS and any HTTP-to-HTTPS transition MUST NOT be conflated with the configured destination URL scheme. | Exercise source HTTP and HTTPS requests with valid configured certificates and Force SSL enabled/disabled; inspect actual redirect chains, source certificate and destination behavior. Exact Force SSL sequencing remains OPEN. |
+| PRX-089 | Redirection Hosts MUST support create, edit, enable, disable and delete operations through the common immediate validated Save and Apply workflow. Validate supported URL schemes, malformed inputs, hostname conflicts and detectable redirect loops; preserve known-good configuration when activation fails. | Exercise all lifecycle actions, invalid targets, direct self-redirect cases, hostname conflicts and activation failure; verify real routing, unrelated traffic and independent Admin availability. Do not claim detection of arbitrary remote redirect chains. |
+| PRX-090 | Native Redirection Hosts MUST remain within the familiar practical scope under GOV-002. Do not introduce native regex/conditional redirect rule editors, header/query matching engines, multiple conditional destinations, extra services or unapproved dependencies. Preserve supported legacy redirect behavior and explicitly resolve incompatible mappings. | Review UI/API and runtime inventory; verify straightforward host creation, absence of unapproved native conditional routing, and legacy migration behavior once the migration contract is approved. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved; option B is not approved. This does not independently decide the permitted Advanced NGINX contexts or approve arbitrary conditional directives.
+- Exact default status code, default path-preservation selection, URL joining/escaping and query merging semantics, Force SSL sequencing, applicable access/security controls and migration details remain OPEN where material.
+- A redirect is a client-facing HTTP response, not server-side forwarding. Preserve standard status semantics and do not assert that clients always follow a redirect or preserve a method where the status does not require it.
+- Detect obvious configuration-local loops where feasible; external redirect chains cannot be guaranteed loop-free by local validation.
+- No new code, live configuration, release artifact or runtime tests have been produced.
+
+#### Required verification
+
+Qualify each approved status code, multiple source names, HTTP/HTTPS source behavior, configured target schemes, both path/query settings, applicable certificate and Force SSL behavior, malformed URL and conflict handling, and lifecycle operations. Inspect real HTTP responses and Location headers, not only generated configuration. Verify failed activation preserves working state, unrelated traffic and independent administration. Test legacy migration when approved and applicable platform/network modes. Record actual evidence.
+
+### Q-024 — TCP/UDP Streams functionality
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-What should the dedicated Redirection Hosts category support?
+What practical functionality should the dedicated Streams category provide?
 
-- A — Familiar practical redirects: multiple source domain names, HTTP/HTTPS target URL, selectable standard redirect status codes 301, 302, 303, 307 and 308, a preserve-path-and-query option, certificate selection and Force SSL where applicable. Preserve enabled/disabled state and immediate validated Save and Apply. Validate destinations and clearly distinguish permanent versus temporary redirects and method-preserving codes.
-- B — Everything in A plus a native conditional redirect rule editor with path/regex matching, header/query conditions and multiple conditional destinations. This extends beyond familiar hostname redirects and adds precedence, matching and validation complexity.
-- C — Another explicitly specified redirection scope.
+- A — Familiar TCP/UDP forwarding: configurable incoming port, TCP and/or UDP selection where supported, optional listener IP binding, destination hostname or IP and port, and ordinary enable/disable/edit/delete controls. Preserve transparent application-protocol forwarding without mandatory TLS termination. Support approved host and bridge networking with truthful external port publication status.
+- B — Familiar forwarding plus practical stream load balancing and failover: all of A plus optional multiple backend destinations, compatible native NGINX stream load-balancing algorithms and weights, primary/backup failover, and configurable connection/session timeouts and passive failure behavior. Do not require a pool for ordinary single-destination streams. Active stream probes, TLS termination, SNI-based routing and PROXY protocol behavior are not included by implication and remain separate decisions where material.
+- C — Another explicitly specified stream scope.
 
-Advice only: A is recommended under GOV-002. Dedicated domain redirects with standard status codes and optional path/query preservation cover common domain moves and URL forwarding without introducing an enterprise rule engine. Advanced conditional routing is not proposed as a native requirement; the already approved scoped Advanced configuration facility is separate and its permitted contexts remain undecided. Exact default status, URL joining and query handling, loop validation, applicable access-list/security controls and migration details remain OPEN. Do not infer approval of extra protocols, arbitrary script execution or an additional service.
+Advice only: B is recommended if stream load balancing is desired alongside the already approved HTTP upstream pooling. It is useful for redundant TCP services such as SMTP or other application servers and supported UDP services without turning NPMi into an enterprise traffic orchestration platform. A is the simpler choice if straightforward port forwarding is sufficient. NGINX stream protocol and algorithm behavior differs from HTTP; do not assume every HTTP algorithm, passive retry, timeout or health-check policy applies unchanged to TCP/UDP. Existing approved stream functionality must remain migratable. Exact supported combinations, defaults, bridge publication/lifecycle integration, protocol-specific limitations, active probes and TLS handling remain OPEN. No new service or dependency is proposed.
 
-Acceptance criteria: pending owner choice. Verify real HTTP/HTTPS redirect status and Location headers, multiple source names, path/query preservation and non-preservation, method semantics, certificate/Force SSL behavior, invalid destinations, enabled/disabled state and known-good preservation after failed activation. Preserve supported legacy redirect behavior. No implementation is authorized.
+Acceptance criteria: pending explicit owner choice. Verify real TCP and UDP forwarding, distinct listener bindings and collisions, supported host/bridge reachability and lifecycle behavior, and, if B is approved, actual distribution and failover for compatible stream protocols. Verify known-good preservation and independent administration on configuration failure. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
