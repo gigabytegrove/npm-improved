@@ -1069,17 +1069,73 @@ Test real HTTP/HTTPS requests against distinct main and custom-location upstream
 
 ### Q-019 — Upstream load balancing and failover
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A plus health checks. Active health-check functionality is required; routing integration and implementation details remain OPEN in Q-019A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Practical native load balancing and failover: optional multiple-upstream pools, weights, round robin, least connections, IP affinity, primary/backup failover, passive failure thresholds and timeouts.
+- B — Expanded load balancing with active health checks: all of A plus application-level active HTTP probes with configurable endpoints and recovery thresholds.
+- C — Single upstream only.
+- D — Custom load balancing requirements.
+
+Advice presented: retain practical NGINX Open Source load balancing and failover, preserving the straightforward single-upstream workflow. Avoid unnecessary additional services and comprehensive traffic orchestration. The owner explicitly added health checks to option A, so the earlier advice to omit active probes does not govern the approved scope.
+
+#### Owner's verbatim answers, in chronological order
+
+> a
+
+Subsequent clarification, received before committing this decision:
+
+> A, but I want health checks too.
+
+The clarification is binding. Preserve all of A and include health checks beyond the passive failure detection already included in A. Do not infer approval of a separate controller or every implementation detail of option B.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-032 | Proxy Hosts MUST support optional multiple-upstream backend pools while preserving the straightforward single-upstream workflow. | Create and exercise single-backend and multi-backend hosts; verify actual request destinations and absence of a mandatory pool-management workflow for a single upstream. |
+| PRX-033 | HTTP upstream pools MUST support round robin, weighted distribution, least connections and IP affinity using qualified NGINX Open Source capabilities. The configuration MUST expose compatible algorithm/parameter combinations and reject unsupported combinations rather than silently ignore them. | Use distinguishable backend fixtures to measure distribution, weight effects, concurrent connection selection and client affinity; exercise invalid combinations and accurate diagnostics. |
+| PRX-034 | NPMi MUST support primary/backup failover, passive failure detection, and configurable supported failure thresholds and timeouts. | Simulate unavailable and recovered primary backends; verify actual backup selection and recovery under supported conditions. Distinguish passive observations from active probe results. |
+| PRX-035 | Backend failures, timeouts and retry behavior MUST have documented and qualified semantics. NPMi MUST NOT silently enable unsafe replay of non-idempotent requests or imply that every failure is transparently recoverable. | Exercise connection failures, timeouts and representative idempotent/non-idempotent requests; inspect actual backend request counts and client-visible results. Exact retry defaults remain OPEN. |
+| PRX-036 | Pool configuration changes MUST use the common immediate validated Save and Apply pipeline, preserve known-good configuration on failure and maintain independent administration. | Add, edit and remove backends; change supported algorithms; inject invalid configuration and activation failure; verify actual working configuration and Admin accessibility. |
+| PRX-037 | NPMi MUST additionally provide active upstream health checks that can detect backend availability without relying on live customer traffic. Passive NGINX failure detection alone does not satisfy the owner's clarification. | With no client traffic, induce backend outage and recovery and verify actual scheduled probes and corresponding observed health transitions. Exact probe fields, protocol coverage, scheduling and traffic-control behavior remain OPEN. |
+| PRX-038 | Health information MUST accurately distinguish observed probe results from passive request failures, unchecked/unknown status and actual routing eligibility. Do not display an untested backend as healthy or assert that a backend is removed from rotation unless actual NGINX behavior verifies it. | Test successful, failing, timed-out and unavailable probes, monitoring interruption and routing state; compare UI/API status with observed probe and traffic outcomes. |
+| PRX-039 | Load balancing and health checks MUST retain the approved single-container, NGINX Open Source, shared-codebase, selective privilege and practical simplicity requirements. No permanent additional health-check controller container, NGINX Plus requirement or comprehensive orchestration subsystem is authorized. | Inspect dependency, process and deployment inventories; verify the approved features with the actual NGINX Open Source release and no unapproved runtime services. |
+| PRX-040 | Preserve approved legacy load balancing behavior during migration; resolve any incompatible algorithm combinations, feature gaps or mappings explicitly rather than silently dropping them. | Migrate representative legacy pools and compare routing and failover behavior. Exact stream applicability and migration contract remain OPEN. |
+
+#### Scope, restrictions and operational implications
+
+- The approved functional scope is option A plus active health checks, not passive-only A or an unrestricted enterprise expansion. The owner has not selected a particular probe implementation or whether probe results automatically change routing eligibility.
+- Official NGINX documentation distinguishes passive checks in Open Source from built-in periodic active health checks in NGINX Plus. NPMi retains NGINX Open Source; a suitable separately approved first-party health-check mechanism must supply active functionality.
+- Native NGINX algorithm combinations have limitations; for example, backup parameters are not compatible with IP hash. Do not promise all settings work together or that passive failure thresholds behave identically for single-server and multi-server groups.
+- No external controller, paid NGINX edition, service discovery, autoscaling, global traffic management, arbitrary probe scripting, or new library is approved.
+- Health-check endpoints, intervals, timeouts, thresholds, TLS identity verification, alerting, single-upstream monitoring, stream checks, automatic backend exclusion/recovery, all-backends-unhealthy behavior and reload coordination require explicit resolution where needed. Avoid unnecessary configuration complexity under GOV-002.
+- No application code, images, production nodes, or runtime tests have been changed or executed.
+
+#### Required verification
+
+Qualify actual distribution, affinity, weight effects, primary/backup behavior, passive detection, timeouts and retries against distinct upstream fixtures. Demonstrate scheduled active probes with zero client requests and observable failure/recovery. Verify status accuracy, applicable supported platform/network modes, immediate activation, and known-good preservation. Any automatic routing changes must be tested against actual NGINX behavior after explicit approval of Q-019A. Record native runtime evidence and legacy migration results when specified.
+
+Official technical references checked 2026-11-29:
+- https://docs.nginx.com/nginx/admin-guide/load-balancer/http-health-check/
+- https://nginx.org/en/docs/http/ngx_http_upstream_module.html
+
+### Q-019A — Active health checks and automatic failover behavior
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-What level of upstream load balancing should NPMi 2.0 retain?
+How should active health-check results affect upstream routing?
 
-- A — Practical built-in load balancing and failover: an optional multiple-upstream pool for proxy hosts, configurable backend weights, round robin, least connections, IP affinity, primary/backup failover, and configurable passive failure thresholds/timeouts. Preserve the ordinary single-upstream workflow; use NGINX's supported upstream behavior and keep settings straightforward. Exact compatible algorithm combinations, stream applicability, and failure/retry semantics require qualification.
-- B — Everything in A plus application-level active HTTP health probes with configurable health endpoints and recovery thresholds. Active probes add runtime state and coordination; the implementation and its interaction with NGINX would require separate approval.
-- C — Single upstream only; remove native load balancing and failover. This would depart from the existing feature inventory and require explicit legacy migration resolution.
-- D — Another explicitly specified load balancing scope.
+- A — Integrated active health monitoring and automatic routing recovery: optional checks for individual HTTP/HTTPS upstreams (including single-backend hosts for monitoring), configurable health path, interval, timeout and consecutive failure/recovery thresholds, with sensible documented defaults. For multi-backend pools, automatically exclude failed backends from new traffic and reintroduce recovered ones through the approved configuration activation mechanism. Display actual check status and routing eligibility. Retain passive NGINX failover. Single-backend monitoring must not imply a backup exists. Avoid reload storms, stale health decisions and uncontrolled configuration changes. Define all-backends-unhealthy behavior explicitly before implementation.
+- B — Active monitoring only: the same practical configurable checks and status visibility, but active probe results never automatically modify routing eligibility. NGINX passive failure detection and configured backup behavior continue to control traffic.
+- C — Another explicitly specified health-check behavior.
 
-Advice only: A is recommended under GOV-002. It retains the practical load balancing and failover capabilities already identified in the existing NPMi feature inventory, without expanding into a comprehensive traffic-management platform. Ordinary users need not configure a pool. The concrete benefit is distributing requests among available application replicas and providing a backup backend, without an additional health-controller architecture by default. B adds potentially useful proactive checks but also increases state, failure modes and operational configuration; no active-health subsystem is approved. C would simplify implementation at the expense of familiar functionality and migration. No service discovery, autoscaling, global traffic management, external health controller, algorithm default, specific upstream configuration format, or additional service is approved by this advice.
+Advice only: A is recommended because health checks can keep new traffic away from an unhealthy application before customers encounter failures and restore routing when it recovers. Keep it integrated in first-party Go code within the existing container; do not require a separate service deployment or NGINX Plus. The exact internal process placement and NGINX Open Source activation mechanism remain open. Automatic health-driven changes introduce a real risk of reload churn and must use bounded, coordinated state transitions and validated activation; a successful probe alone is not proof of restored routing. B is a simpler alternative if monitoring without proactive traffic changes is preferred. Exact default values, accepted response criteria, stream probe scope, single-backend failure behavior, all-backends-unhealthy policy, notifications and execution design remain OPEN. No implementation or specific reload mechanism is approved by this recommendation.
 
-Acceptance criteria: pending explicit owner choice. Qualify actual distribution, weighting, affinity, primary/backup behavior and recovery for each approved algorithm and supported traffic type; distinguish passive detection from any later approved active checks. Test failed upstreams and actual retry behavior without unsafe assumptions about replaying requests. Verify the single-upstream workflow remains simple and preserve approved legacy behavior. No implementation is authorized by this question.
+Acceptance criteria: pending owner choice. Test scheduled checks without traffic, configured failure/recovery thresholds, truthful status, safe handling of unavailable monitoring and NGINX failures, and, if A is approved, actual exclusion/reentry of backends and bounded activation under flapping conditions. Preserve operator configuration and independent administration.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
