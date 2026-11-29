@@ -10,6 +10,7 @@ import internalDatabaseManager from "./internal/database-manager.js";
 import internalIpRanges from "./internal/ip_ranges.js";
 import internalInstanceSync from "./internal/instance-sync.js";
 import internalUpdateManager from "./internal/update-manager.js";
+import { refreshBuiltinDefaultSite } from "./lib/default-site-template.js";
 import { global as logger } from "./logger.js";
 import { migrateUp } from "./migrate.js";
 import { getCompiledSchema } from "./schema/index.js";
@@ -30,6 +31,9 @@ async function appStart() {
 		// Restore NPMX node identity from its pre-update checkpoint before
 		// exposing APIs, health checks, or starting synchronization timers.
 		.then(() => internalUpdateManager.reconcileClusterIdentityCheckpoint())
+		.then(() => refreshBuiltinDefaultSite().catch((err) => {
+			logger.warn(`Built-in default site refresh failed: ${err.message}`);
+		}))
 		.then(() =>
 			internalUpdateManager.reconcileAudit().catch((err) => {
 				logger.warn(`Update audit reconciliation failed: ${err instanceof Error ? err.message : String(err)}`);

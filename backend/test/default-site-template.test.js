@@ -59,3 +59,17 @@ test("built-in default page identifies the node that rendered it", () => {
 	assert.match(output, /secondary/);
 	assert.match(output, /1\.2\.0/);
 });
+
+test("built-in default and fallback use the same embedded official brand asset", () => {
+	const branded = builtinDefaultSiteTemplate();
+	const fallback = builtinDefaultSiteTemplate({ includeNode: false });
+	for (const page of [branded, fallback]) {
+		assert.match(page, /data:image\/webp;base64,UklGR/);
+		assert.match(page, /Host not configured\./);
+		assert.match(page, /alt="Nginx Proxy Manager Improved"/);
+		assert.match(page, /name="viewport"/);
+		assert.doesNotMatch(page, /<script\b/);
+	}
+	assert.doesNotMatch(fallback, /\{\{node\./);
+	assert.match(branded, /\{\{node\.name\}\}/);
+});

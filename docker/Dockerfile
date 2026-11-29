@@ -130,10 +130,12 @@ COPY docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/20-paths.sh /etc/s6-overlay/s6
 COPY docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/30-ownership.sh /etc/s6-overlay/s6-rc.d/prepare/30-ownership.sh
 WORKDIR /app
 COPY backend/ /app/
+COPY frontend/public/images/npm-improved-logo.webp /app/assets/npm-improved-logo.webp
+RUN node --input-type=module -e 'import fs from "node:fs"; import { builtinDefaultSiteTemplate } from "./lib/default-site-template.js"; fs.writeFileSync("/var/www/html/index.html", builtinDefaultSiteTemplate({ includeNode: false }), { mode: 0o644 });'
 COPY --from=frontend-builder /build/frontend/dist/ /app/frontend/
 RUN yarn install --frozen-lockfile \
     && node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");' \
-    && node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/instance-security-policy.test.js test/release-versions.test.js test/update-channels.test.js \
+    && node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/instance-security-policy.test.js test/default-site-template.test.js test/release-versions.test.js test/update-channels.test.js \
     && yarn cache clean \
     && rm -f /usr/local/libexec/npm-improved/update-handoff.sh
 
