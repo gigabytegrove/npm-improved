@@ -190,18 +190,63 @@ On each supported release platform, demonstrate independent direct management ac
 
 ### Q-003 — Traffic / reverse proxy engine
 
-Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
 
-Which engine should handle production HTTP/HTTPS and applicable TCP/UDP proxy traffic, separately from the independent Go administration service?
+#### Question and options presented
 
-- A — NGINX Open Source: first-party Go management application generates and manages NGINX configuration; established HTTP reverse proxy and stream modules. Module availability and exact feature support must be qualified.
-- B — Caddy: first-party Go management application controls Caddy; integrated HTTPS automation and configuration API. General Layer 4 proxy functionality requires additional modules or components.
-- C — HAProxy: first-party Go management application controls HAProxy; strong HTTP and TCP load balancing; general-purpose UDP stream and certificate automation parity need separate qualification or components.
-- D — First-party Go proxy engine: build and maintain the actual traffic engine as well as the management application; substantially greater protocol, compatibility, security and operational testing responsibility.
+What should NPMi 2.0 use to handle actual production network traffic, separately from its independent Go administration service?
+
+- A — NGINX Open Source.
+- B — Caddy.
+- C — HAProxy.
+- D — A first-party native Go reverse proxy engine.
 - E — Another engine or explicitly defined combination.
 
-Technical insight (advice only): NGINX Open Source can preserve familiar NPM/NPMi proxy semantics while permitting a completely new management implementation. A new application does not require reinventing the traffic engine. The independent Admin UI requirements FND-006–008 apply regardless of the selected engine. No engine, module, edition or version is approved by this insight.
+Advice presented (not a separate approval): NGINX permits a completely new management implementation without reinventing the traffic engine; alternative engines have different protocol, module and maintenance considerations.
 
-Acceptance criteria: pending explicit engine selection and subsequent feature decisions.
+#### Owner's verbatim answer
+
+> Q-003 — My decision: NGINX Open Source
+> Additional binding requirements: It wouldn't make sense to move away from nginx. So we'll continue with that. Caddy sounds like a completely different project.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| FND-009 | NPMi 2.0 MUST retain NGINX Open Source as its production reverse proxy and traffic engine, independently managed by the new first-party Go application. | Build manifest, image inspection, running process inspection and end-to-end proxy tests demonstrate that production proxy traffic is handled by NGINX Open Source. |
+| FND-010 | NPMi 2.0 MUST NOT substitute Caddy, HAProxy, a newly written Go proxy engine, or another engine for NGINX Open Source without a subsequent explicitly approved change to this decision. Caddy-based development is outside the approved NPMi 2.0 scope. | Architecture and release-artifact review confirm no alternative production traffic engine has replaced NGINX. |
+| FND-011 | NGINX MUST remain a distinct traffic-serving component; it MUST NOT become the required server or intermediary for the independent Go administration service, consistent with FND-006–008. | With NGINX stopped, crashed, or unable to load its configuration, authorized direct management access remains available and reports the actual engine condition. |
+
+#### Scope, restrictions and operational implications
+
+- The ground-up application rebuild remains mandatory under FND-001–004. Retaining the upstream NGINX traffic engine does not authorize reuse of the inherited NPM/NPMi application codebase, runtime overlays, or configuration-management architecture.
+- NGINX Open Source is the approved edition. No mandatory commercial NGINX Plus dependency or alternate engine is authorized by this decision.
+- The first-party Go application manages the selected engine and must keep its administrative service independent. Exact process ownership, supervision, configuration generation, validation, reload and recovery mechanisms remain OPEN; they must satisfy previously approved failure-isolation requirements.
+- Exact NGINX version, package/build provenance, module list, optional extensions, TLS implementation details, listener configuration, networking model and feature-level compatibility remain OPEN for subsequent questions. No version or module is selected here.
+- If a required feature cannot be satisfied by the approved engine or its approved extensions, document the limitation and seek an owner decision; do not silently change engines, drop the feature, or introduce another traffic-serving dependency.
+- Caddy may be considered for a separate project only if independently authorized; no separate project is created or authorized by this answer.
+
+#### Required verification
+
+Inspect release manifests and actual runtime binaries to establish the NGINX Open Source edition and version. Exercise end-to-end traffic against every subsequently approved protocol and routing feature. Repeat independent administration fault-injection tests from Q-002 during NGINX failure. Verify the rebuilt Go management application has no inherited NPM/NPMi application runtime dependencies. Record results for each supported release platform. Specific protocol and module qualification matrices remain to be defined by later approved requirements. No implementation or testing is claimed.
+
+### Q-004 — Admin UI implementation architecture
+
+Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+
+How should the independent Go administration service implement and deliver the browser UI?
+
+- A — Go-served HTML templates with CSS and first-party JavaScript for interactive controls; primarily server-rendered pages.
+- B — First-party HTML/CSS/JavaScript frontend with client-side rendering and navigation, using the Go API; no frontend application framework.
+- C — Framework-based frontend (for example React, Vue or Svelte) compiled to static assets served independently by Go; framework and build tooling subject to separate approval.
+- D — Hybrid: Go-rendered pages with selectively enhanced client-side components; rendering and framework boundaries to be explicitly specified.
+- E — Another approach or explicitly defined combination.
+
+Technical insight (advice only): All these approaches can be served directly by Go without NGINX or Apache, and none inherently requires a separate production frontend container. Build-time tooling is distinct from production runtime dependencies. Server-rendered pages can reduce JavaScript and build complexity; a client-side application can simplify richer interactive workflows but introduces browser state and navigation considerations. Frameworks can provide reusable components at the cost of additional dependencies. Exact frontend technology, dependency restrictions, asset packaging and UI design decisions are not approved by this insight.
+
+Acceptance criteria: pending explicit owner selection and additional requirements; all options must honor FND-006–008 and the existing branding constraints.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
