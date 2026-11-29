@@ -110,9 +110,10 @@ const capabilities = () => {
 	const available = ready?.mode === "embedded" && ready.ready === true &&
 		ready.project_dir === projectDir && projectDir === "/opt/npm-improved" &&
 		Number.isFinite(age) && age >= 0 && age < 15000;
-	const sqlite = getDatabaseRuntime().engine === "sqlite";
+	const runtime = getDatabaseRuntime();
+	const supportedDatabase = ["sqlite", "mysql", "postgres"].includes(runtime.engine) && !runtime.shared;
 	return {
-		enabled: available && sqlite,
+		enabled: available && supportedDatabase,
 		docker_socket_available: fs.existsSync("/var/run/docker.sock"),
 		host_project_configured: projectDir === "/opt/npm-improved",
 		host_project_dir: projectDir || null,
@@ -123,11 +124,11 @@ const capabilities = () => {
 		host_service_installed: false,
 		host_updater_version: null,
 		host_updater_automatic_maintenance: false,
-		host_updater_prerelease_support: available && sqlite,
+		host_updater_prerelease_support: available && supportedDatabase,
 		host_updater_maintenance_state: "current",
 		host_updater_maintenance_summary: null,
 		host_updater_maintenance_error: null,
-		reason: !sqlite ? "Embedded rollback for this database engine is not qualified." :
+		reason: !supportedDatabase ? "Shared database updates require coordinated maintenance." :
 			available ? null : ready?.reason || "The embedded updater is not ready.",
 	};
 };

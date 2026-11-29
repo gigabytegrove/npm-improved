@@ -183,18 +183,12 @@ func(o *runtimeOps) Save(tx transaction)error{
 }
 func(o *runtimeOps) Stage(ctx context.Context,tx *transaction)error{
 	if err:=validateProject();err!=nil{return err}
-	// The authenticated backend already checks operational safety. Recheck
-	// the actual database mode here before allowing filesystem-only recovery.
-	var request updateRequest
-	if err:=readJSONFile(requestPath,&request,false);err!=nil{return err}
-	if request.DatabaseEngine!="sqlite"{return errors.New("external database recovery requires a qualified database snapshot adapter")}
-	// Recheck persisted runtime configuration after request authentication.
-	var runtime struct { Engine string }
-	if err:=readJSONFile("/data/database-config.json",&runtime,false);err==nil{
-		if runtime.Engine!="sqlite"{return errors.New("database engine changed before replacement")}
-	}else if !errors.Is(err,os.ErrNotExist){return err}
-	if os.Getenv("DB_MYSQL_HOST")!=""||os.Getenv("DB_POSTGRES_HOST")!=""{
-		if runtime.Engine!="sqlite"{return errors.New("external database engine requires a qualified recovery path")}
+	// Reuse the actual backend database resolution, including runtime overrides.
+	if tx.DatabaseEngine!="sqlite" && tx.DatabaseEngine!="mysql" && tx.DatabaseEngine!="postgres"{return errors.New("unsupported database engine")}
+	cmd:=exec.CommandContext(ctx,"node","/app/lib/update-database.js","engine")
+	out,err:=cmd.Output();if err!=nil||strings.TrimSpace(string(out))!=tx.DatabaseEngine{return errors.New("active database engine differs from the authenticated request")}
+	if tx.DatabaseEngine!="sqlite"{
+		if err:=databaseRecovery(ctx,"inspect",tx.DatabaseEngine);err!=nil{return err}
 	}
 	if err:=os.Remove(requestPath);err!=nil{return err}
 	old,err:=o.d.image(ctx,o.self.Image);if err!=nil{return err}
@@ -280,6 +274,10 @@ func syncTree(ctx context.Context,source,destination string,restore bool)error{
 	if source=="/data/"||destination=="/data/"{args=append(args,"--exclude=/logs/")}
 	return runCommand(ctx,"rsync",append(args,"--",source,destination)...)
 }
+func databaseRecovery(ctx context.Context,action,engine string)error{
+	if err:=runCommand(ctx,"node","/app/lib/update-database.js",action,engine,snapshotPath+"/database.snapshot");err!=nil{return fmt.Errorf("external database %s failed: %w",action,err)}
+	return nil
+}
 func(o *runtimeOps) Snapshot(ctx context.Context,tx transaction)error{
 	if err:=assertQuiescent();err!=nil{return err}
 	// Create the marker in a private temporary directory and publish it
@@ -294,6 +292,7 @@ func(o *runtimeOps) Snapshot(ctx context.Context,tx transaction)error{
 		src:="/data/";if name=="letsencrypt"{src="/etc/letsencrypt/"}
 		if err:=syncTree(ctx,src,snapshotPath+"/"+name+"/",false);err!=nil{return err}
 	}
+	if tx.DatabaseEngine!="sqlite"&&tx.DatabaseEngine!=""{if err:=databaseRecovery(ctx,"capture",tx.DatabaseEngine);err!=nil{return err}}
 	if err:=runCommand(ctx,"cp","--preserve=all","--",projectMount+"/.env",snapshotPath+"/.env");err!=nil{return err}
 	return runCommand(ctx,"sync","-f",snapshotPath)
 }
@@ -374,6 +373,7 @@ func(o *runtimeOps) RestoreSnapshot(ctx context.Context,tx transaction)error{
 		if err:=syncTree(ctx,pair[0],pair[1],true);err!=nil{return err}
 	}
 	if err:=runCommand(ctx,"cp","--preserve=all","--",snapshotPath+"/.env",projectMount+"/.env");err!=nil{return err}
+	if tx.DatabaseEngine!="sqlite"&&tx.DatabaseEngine!=""{if err:=databaseRecovery(ctx,"restore",tx.DatabaseEngine);err!=nil{return err}}
 	return runCommand(ctx,"sync","-f",projectMount)
 }
 func(o *runtimeOps) ResumeOutgoing(ctx context.Context,tx transaction)error{
@@ -446,6 +446,9 @@ func startupGate()error{
 		lock,err:=takeLock()
 		if err==nil{lock.Close();return errors.New("outgoing recovery authority is not running")}
 		if !errors.Is(err,syscall.EWOULDBLOCK){return err}
+		// Reject schema-changing external DB updates before any candidate service
+		// can run migrations or mutate the shared connection.
+		if tx.DatabaseEngine!="sqlite"&&tx.DatabaseEngine!=""{if err:=databaseRecovery(ctx,"verify",tx.DatabaseEngine);err!=nil{return err}}
 		// No activation marker until commit. Only the health endpoint may
 		// respond while candidate background jobs and write APIs are held.
 		return removeIfExists(activationPath)
@@ -469,7 +472,7 @@ func newTransactionFromRequest(c containerInfo,r updateRequest)(transaction,erro
 	token:=make([]byte,16);if _,err:=rand.Read(token);err!=nil{return tx,err}
 	action:=r.Action;if r.Reinstall&&action=="update"{action="reinstall"}
 	target:=r.TargetImage;if action=="restart"{target=c.Image}
-	return transaction{ID:hex.EncodeToString(token),Outgoing:c.ID,PreviousImage:c.Image,TargetImage:target,SourceVersion:r.SourceVersion,TargetVersion:r.TargetVersion,Action:action,InitiatedBy:r.InitiatedBy,StartedAt:timestamp()},nil
+	return transaction{ID:hex.EncodeToString(token),Outgoing:c.ID,PreviousImage:c.Image,TargetImage:target,SourceVersion:r.SourceVersion,TargetVersion:r.TargetVersion,Action:action,DatabaseEngine:r.DatabaseEngine,InitiatedBy:r.InitiatedBy,StartedAt:timestamp()},nil
 }
 func writeReady(ready bool,reason string){
 	_ = os.MkdirAll(filepath.Dir(readyPath),0755)

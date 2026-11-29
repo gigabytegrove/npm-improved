@@ -33,6 +33,7 @@ type transaction struct {
 	SourceVersion string `json:"source_version"`
 	TargetVersion string `json:"target_version"`
 	Action string `json:"action"`
+	DatabaseEngine string `json:"database_engine,omitempty"`
 	SnapshotReady bool `json:"snapshot_ready"`
 	Restored bool `json:"restored,omitempty"`
 	QuiesceStarted bool `json:"quiesce_started"`
