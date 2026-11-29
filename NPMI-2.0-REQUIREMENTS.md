@@ -1620,19 +1620,58 @@ Use actual TCP clients and PROXY-aware backend fixtures to inspect transmitted w
 
 ### Q-028 — TLS termination for Streams
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner answer establishes option B (incoming TLS termination and forwarding to a non-TLS backend).
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Traditional forwarding and TLS passthrough only.
+- B — Optional stream TLS termination using NPMi-managed certificates and forwarding plaintext TCP application traffic to a configured backend.
+- C — Optional stream TLS termination and backend re-encryption with backend identity verification.
+- D — Custom stream TLS requirements.
+
+Advice presented: preserve passthrough and consider termination if there is a concrete need to manage certificates in front of non-TLS services. The owner clarified that TLS termination in front of a non-TLS service is expected functionality, not an exceptional use case.
+
+#### Owner's verbatim answer
+
+> Some of this is common sense. Yes, if the service offers SSL in front of a non-ssl service, npmi is the termination.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-121 | NPMi MUST support optional incoming TLS termination for compatible TCP streams that offer TLS in front of a non-TLS backend. NPMi MUST present the selected certificate, terminate incoming TLS and forward the decrypted application bytes to the configured plaintext destination. | Connect to a TLS-enabled stream backed by a plaintext TCP fixture; verify the presented certificate, TLS negotiation and correct application byte delivery over the backend connection. |
+| PRX-122 | Stream TLS termination MUST integrate with the shared NPMi certificate management and lifecycle capabilities, subject to the later approved certificate requirements. Certificate selection and renewal MUST NOT require an additional permanent container or separate operator-managed certificate system. | Select a managed certificate, exercise actual TLS negotiation, replace or renew the certificate according to its approved lifecycle and verify the new certificate is served without unrelated service disruption. |
+| PRX-123 | Ordinary TCP/UDP forwarding, TLS passthrough and optional SNI-based passthrough routing MUST remain supported. Termination MUST be a deliberate configuration choice, not inferred from a port number, and the interface MUST clearly distinguish encrypted client transport from plaintext backend transport. | Exercise each approved mode and inspect actual traffic on both legs; verify unencrypted forwarding and passthrough remain unchanged, and no port number alone triggers decryption. |
+| PRX-124 | Terminated streams MUST retain compatible approved pooling, passive failover, active TCP monitoring and optional outbound PROXY protocol. Unsupported combinations MUST be identified and rejected rather than silently changing transport or security behavior. | Test applicable termination with real backend pools, recovery and PROXY-aware plaintext backends; exercise incompatible combinations and inspect actual traffic and health reporting. |
+| PRX-125 | Stream TLS termination MUST use qualified native NGINX Open Source functionality, protect certificate private keys and use the existing immediate validated activation and recovery workflow. Failed configuration or certificate activation MUST preserve known-good state, independent administration and unrelated traffic. | Qualify the actual shipped stream TLS module across supported architectures; exercise invalid certificates, key access, listener conflicts and activation failures, verifying actual TLS behavior and unrelated services. |
+
+#### Scope, restrictions and operational implications
+
+- The owner's explicit answer approves incoming TLS termination in front of a non-TLS service (option B). Separate upstream TLS origination/re-encryption from option C is not implied by this answer. Preserve the previously approved passthrough, SNI, health-check and outbound PROXY functionality.
+- Application-specific STARTTLS negotiation, mutual TLS, arbitrary TLS interception and stream-level upstream re-encryption are not approved by this decision.
+- Exact certificate selection controls, applicable protocol/version policy, listener/SNI combinations, renewal activation details and qualified native module behavior remain subject to later certificate and implementation qualification decisions.
+- The owner's feedback that some questions concern common-sense functionality is recorded. Continue explicit approval for material scope, product behavior and security tradeoffs; group closely related routine requirements where possible rather than asking separate questions for ordinary consequences of already-approved functionality. This does not waive GOV-001 or authorize unapproved features.
+- No application code, production configuration, release artifact or runtime test has been changed.
+
+#### Required verification
+
+Use actual TLS clients and plaintext TCP backends to verify the termination boundary, selected certificate and application traffic. Exercise ordinary forwarding, passthrough and compatible pooling, failover, health checks and outbound PROXY support. Verify certificate lifecycle integration, valid activation, protection of keys, failure recovery and independent Admin availability. Qualify real shipped modules and supported platforms. Do not claim arbitrary STARTTLS or upstream re-encryption support.
+
+### Q-029 — Certificate management scope
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Should NPMi be able to terminate TLS itself for non-HTTP TCP streams, in addition to the already approved encrypted passthrough modes?
+With the principal proxy and stream capabilities established, what certificate management scope should NPMi provide? Treat routine certificate selection, validity reporting, safe key storage, automatic activation of renewed certificates, and integration with approved proxy, redirect, management and stream TLS listeners as necessary parts of the selected feature set rather than separate product-scope questions.
 
-- A — Preserve traditional TCP forwarding and optional SNI-based TLS passthrough only. The backend remains responsible for TLS termination and its certificates. Do not add a native stream TLS termination or upstream TLS origination feature.
-- B — Add optional TLS termination for compatible TCP streams using the shared NPMi certificate management capability. NPMi presents the selected certificate and decrypts the incoming TLS connection, forwarding the resulting TCP application bytes to a configured plaintext backend. Preserve ordinary forwarding and TLS passthrough as separate modes. Stream TLS termination MUST be explicit, never automatically inferred from a port number. Upstream re-encryption, mutual TLS and application-specific STARTTLS handling are not included by implication.
-- C — Everything in B plus optional TLS encryption and certificate/identity verification for connections from NPMi to compatible TCP backends. Clearly distinguish passthrough, termination to plaintext and termination with re-encryption. Require qualification of native NGINX compatibility and approved trust policy.
-- D — Another explicitly specified stream TLS policy.
+- A — Familiar certificate management: Let's Encrypt ACME certificates using HTTP-01 and DNS-01 validation, wildcard certificates through DNS-01, supported DNS provider integrations, imported custom certificates and private keys, automatic renewal of eligible managed certificates, manual renewal and replacement, expiration/renewal status and safe reuse across compatible hosts/listeners. Keep the ordinary issuance workflow simple, protect private keys and DNS credentials, validate certificate/key compatibility and preserve existing working certificates when renewal or activation fails.
+- B — All of A plus configurable additional ACME certificate authorities, including custom ACME directory endpoints and External Account Binding where supported. This allows use of compatible alternative or internal ACME issuers without turning NPMi into a certificate authority.
+- C — Another explicitly specified certificate-management scope.
 
-Advice only: A is recommended under GOV-002 unless the owner has a concrete need for NPMi to manage certificates for non-HTTP services that cannot conveniently manage their own TLS. The approved passthrough and SNI routing already cover compatible encrypted services and retain encryption to their backends. B offers a practical centralized certificate use case but creates a new decryption boundary and certificate lifecycle responsibility; plaintext backend transport must be deliberate. C adds the ability to encrypt both legs but requires a second TLS identity/trust policy. Neither B nor C automatically supports protocols that negotiate TLS through STARTTLS, and no general TLS interception, additional service, new dependency or arbitrary protocol inspection is proposed. Native NGINX Open Source stream TLS capabilities require actual qualification. Exact certificates, defaults, supported protocol versions, SNI interactions and trust rules remain OPEN if the feature is approved.
+Advice only: B is recommended as a small practical extension if alternative or internal ACME issuers matter; A is sufficient for ordinary Let's Encrypt and imported certificate deployments. Reuse one certificate lifecycle mechanism across compatible listeners. No internal CA service, enterprise PKI platform, mandatory external certificate manager, arbitrary DNS-provider scripting, or additional permanent container is proposed. Exact supported DNS providers, challenge reachability, ACME account and issuer compatibility, credential security, renewal scheduling, retry policy, migration and UI details remain OPEN where material; do not infer a specific ACME client dependency or provider list.
 
-Technical reference for qualification: https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html and https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html
-
-Acceptance criteria: pending explicit owner answer. Preserve ordinary streams and already approved TLS passthrough/SNI behavior. If termination is approved, verify actual NPMi-presented certificate, incoming TLS negotiation, expected backend transport, applicable pool/failover and PROXY compatibility, valid configuration activation and independent administration. If upstream encryption is approved, additionally verify backend identity and certificate validation, failed trust handling and no silent downgrade. No implementation is authorized.
+Acceptance criteria: pending owner choice. Qualify real issuance using authorized ACME test infrastructure for HTTP-01 and DNS-01, wildcard issuance, import and certificate/key validation, renewal and failure recovery, shared certificate references and activation on compatible listeners. If B is approved, qualify a compatible additional ACME directory and supported External Account Binding. Verify private key and credential protection, accurate expiration/renewal reporting, and preservation of working certificates, independent administration and unrelated traffic. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
