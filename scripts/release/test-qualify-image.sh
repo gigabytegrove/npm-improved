@@ -9,6 +9,8 @@ docker() {
   local a args="$*" path="${@: -1}"
   [[ "$args" == *'--platform linux/arm64'* && "$args" == *'EXPECTED_ARCH=arm64'* && "$args" == *'--output type=cacheonly'* && "$args" == *'--network none'* ]]
   grep -Fq 'spawnSync(process.execPath' "$path/Dockerfile"
+  grep -Fq 'dpkg-query -W' "$path/Dockerfile"
+  grep -Fq 'if [ "$EXPECTED_ARCH" = x64 ]; then nft --version; fi;' "$path/Dockerfile"
   grep -Fq 'node --test --test-concurrency=1 test/analytics-*.test.js' "$path/Dockerfile"
   [[ "$args" == *'CHECK_MODE=release'* && "$args" == *'EXPECTED_VERSION=1.8.2'* ]]
   [[ ! -f "$work/fail" ]]

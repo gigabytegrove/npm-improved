@@ -7,7 +7,16 @@ IMAGE=ghcr.io/gigabytegrove/npm-improved
 TAG=v1.8.2
 BASE=v1.4.0
 SOURCE="$(cd "$(dirname "$0")/../.." && pwd)"
+TOOLS="$SOURCE"
+SOURCE="${NPMI_RUNTIME_SOURCE:-$TOOLS}"
 PIN="$(git -C "$SOURCE" rev-parse HEAD)"
+if [[ "$SOURCE" != "$TOOLS" ]]; then
+  git -C "$TOOLS" merge-base --is-ancestor "$PIN" HEAD
+  while IFS= read -r path; do
+    case "$path" in scripts/release/*) ;; *) echo "Runtime source changed: $path" >&2; exit 1;; esac
+  done < <(git -C "$TOOLS" diff --name-only "$PIN" HEAD)
+fi
+[[ -z $(git -C "$TOOLS" status --porcelain) ]]
 [[ $(id -u) == 0 && $(hostname -s) == dockeradm && $(uname -m) == x86_64 ]]
 [[ $(cat "$SOURCE/.version") == "${TAG#v}" ]]
 [[ -z $(git -C "$SOURCE" status --porcelain) ]]
@@ -22,7 +31,14 @@ ROOT="${NPMI_BUILD_ROOT:-/root/npm-improved-build}"
 mkdir -p "$ROOT/cache/$BASE" "$ROOT/tmp"
 exec 9>"$ROOT/cache/.release.lock"
 flock -n 9
-WORK="$(mktemp -d "$ROOT/tmp/npmi-182.XXXXXXXX")"
+if [[ -n "${NPMI_RESUME_WORK:-}" ]]; then
+  WORK="$(realpath -e "$NPMI_RESUME_WORK")"
+  [[ "$WORK" == "$(realpath -e "$ROOT/tmp")"/npmi-182.* && -d "$WORK/dist" && -d "$WORK/candidate-oci" ]]
+  [[ ! -L "$WORK/dist" && ! -L "$WORK/candidate-oci" && ! -L "$WORK/logs" ]]
+  grep -Fxq "SOURCE=$PIN" "$WORK/logs/publisher.log"
+else
+  WORK="$(mktemp -d "$ROOT/tmp/npmi-182.XXXXXXXX")"
+fi
 mkdir -p "$WORK/dist" "$WORK/oci" "$WORK/logs"
 exec > >(tee -a "$WORK/logs/publisher.log") 2>&1
 trap 'echo "FAILED at line $LINENO; retained build: $WORK" >&2' ERR
@@ -33,10 +49,11 @@ python3 -m unittest discover -s scripts -p 'test_host_updater*.py' -v
 (cd scripts/ci && python3 -m unittest test_docker_release_to_oci.py -v)
 bash -n scripts/install-host-updater
 sh -n scripts/update-handoff.sh
-source scripts/release/select-builder.sh
-source scripts/release/qualify-image.sh
-bash scripts/release/test-select-builder.sh
-bash scripts/release/test-qualify-image.sh
+source "$TOOLS/scripts/release/select-builder.sh"
+source "$TOOLS/scripts/release/qualify-image.sh"
+bash "$TOOLS/scripts/release/test-select-builder.sh"
+bash "$TOOLS/scripts/release/test-qualify-image.sh"
+if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
 CACHE="$ROOT/cache/$BASE"
 cat >"$WORK/base.sha256" <<'SUMS'
 03deccad0874b8938f4218f0550ac60a6d4b15f04df8822f37de678daf957a04  npm-improved-v1.4.0-linux-amd64.tar.gz
@@ -55,9 +72,15 @@ python3 scripts/ci/docker-release-to-oci.py "$CACHE" "$WORK/oci" "$BASE"
 BUILDER="$(select_npmi_builder "$WORK")"
 docker buildx inspect "$BUILDER" --bootstrap
 DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+fi
+if [[ -n "${NPMI_RESUME_WORK:-}" ]]; then
+  BUILDER="$(select_npmi_builder "$WORK")"
+  docker buildx inspect "$BUILDER" --bootstrap
+fi
 # Build directly from fixed base archives. No v1.8.x image is used as FROM.
 for arch in amd64 arm64; do
   archive="$WORK/dist/npm-improved-$TAG-linux-$arch.tar.gz"
+  if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
   docker buildx build --builder "$BUILDER" --progress plain \
     --platform "linux/$arch" \
     --build-arg BASE_IMAGE=npmi_base \
@@ -70,6 +93,7 @@ for arch in amd64 arm64; do
     -f docker/Dockerfile .
   gzip -1 <"$WORK/$arch.tar" >"$archive"
   rm "$WORK/$arch.tar"
+  fi
   gzip -t "$archive"
   python3 - "$archive" "$IMAGE:$TAG" "$arch" "$PIN" <<'PY'
 import json, sys, tarfile
@@ -90,28 +114,64 @@ with tarfile.open(file, "r:gz") as tar:
     print(f"PASS: {arch}, {layers} filesystem layers, one image")
 PY
   # Exercise the actual customer fallback archive on Docker, not just tar/gzip.
-  docker load -i "$archive"
-  [[ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE:$TAG")" == "$arch" ]]
-  [[ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$IMAGE:$TAG")" -le 100 ]]
-  docker image tag "$IMAGE:$TAG" "$IMAGE:$TAG-$arch"
-  docker image rm "$IMAGE:$TAG" >/dev/null
+  if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
+    docker load -i "$archive"
+    docker image tag "$IMAGE:$TAG" "$IMAGE:$TAG-$arch"
+    docker image rm "$IMAGE:$TAG" >/dev/null
+  fi
+  [[ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE:$TAG-$arch")" == "$arch" ]]
+  [[ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$IMAGE:$TAG-$arch")" -le 100 ]]
+  # Match the locally loaded image ID to the exact retained archive config.
+  expected_id="$(python3 - "$archive" <<'PY'
+import hashlib, json, sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as tar:
+    entry = json.load(tar.extractfile("manifest.json"))[0]
+    print("sha256:" + hashlib.sha256(tar.extractfile(entry["Config"]).read()).hexdigest())
+PY
+)"
+  [[ "$(docker image inspect --format '{{.Id}}' "$IMAGE:$TAG-$arch")" == "$expected_id" ]]
 done
 # Independently run both final image files through the existing OCI test harness.
-python3 scripts/ci/docker-release-to-oci.py "$WORK/dist" "$WORK/candidate-oci" "$TAG"
+if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
+  python3 scripts/ci/docker-release-to-oci.py "$WORK/dist" "$WORK/candidate-oci" "$TAG"
+fi
+# Confirm retained OCI config descriptors match the loaded, archive-verified image IDs.
+python3 - "$WORK/candidate-oci" "$IMAGE:$TAG" <<'PY'
+import hashlib, json, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1]); image = sys.argv[2]
+def read_blob(d):
+    data = (root / "blobs" / "sha256" / d["digest"].removeprefix("sha256:")).read_bytes()
+    assert "sha256:" + hashlib.sha256(data).hexdigest() == d["digest"]
+    return json.loads(data)
+index = json.loads((root / "index.json").read_text())
+assert len(index["manifests"]) == 2
+seen = set()
+for descriptor in index["manifests"]:
+    arch = descriptor["platform"]["architecture"]
+    assert arch in ("amd64", "arm64") and arch not in seen
+    seen.add(arch)
+    manifest = read_blob(descriptor)
+    config = read_blob(manifest["config"])
+    assert config["architecture"] == arch
+    actual = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", image + "-" + arch], text=True).strip()
+    assert actual == manifest["config"]["digest"], (actual, manifest["config"]["digest"])
+print("PASS: retained OCI configs match both archive-verified local image IDs")
+PY
 for arch in amd64 arm64; do
   npmi_qualify_oci "$BUILDER" "$arch" "$WORK/candidate-oci" release "$WORK" "${TAG#v}"
 done
 # A disposable, private network namespace protects dockeradm's real firewall.
 # This is startup / nftables qualification, NOT a production host-mode trial.
 testname="npmi-182-qualify-$$"
-mkdir -p "$WORK/test-data" "$WORK/test-certs"
+TEST_ROOT="$(mktemp -d "$WORK/startup.XXXXXXXX")"
+mkdir -p "$TEST_ROOT/test-data" "$TEST_ROOT/test-certs"
 cleanup_test() { docker rm -f "$testname" >/dev/null 2>&1 || true; }
 trap cleanup_test EXIT
 docker run -d --name "$testname" --network none --cap-add NET_ADMIN \
   -e NPM_DOCKER_NETWORK_MODE=host -e NPM_ADMIN_PORT=81 \
   -e DISABLE_IPV6=true -e DB_SQLITE_FILE=/data/database.sqlite \
-  --mount "type=bind,src=$WORK/test-data,dst=/data" \
-  --mount "type=bind,src=$WORK/test-certs,dst=/etc/letsencrypt" \
+  --mount "type=bind,src=$TEST_ROOT/test-data,dst=/data" \
+  --mount "type=bind,src=$TEST_ROOT/test-certs,dst=/etc/letsencrypt" \
   "$IMAGE:$TAG-amd64"
 healthy=0
 for ((i=0;i<90;i++)); do
