@@ -293,7 +293,6 @@ fi
 # test. The production transition always resolves the published release.
 reset_lab
 EXPECTED_CONTAINERS=1
-docker cp "$SOURCE/scripts/transition-to-embedded.py" "$LAB:/tmp/transition.py"
 for fixture in v1.4.0:sqlite v1.8.2:sqlite v1.4.0:mysql v1.4.0:postgres v1.8.2:external-mysql v1.8.2:external-postgres; do
     oldversion="${fixture%:*}"
     mode="${fixture#*:}"
@@ -386,13 +385,22 @@ p.write_text(json.dumps(doc));os.chmod(p,0o600)
     # Simulate the abandoned legacy request that previously blocked migration.
     L sh -c "printf '{\"state\":\"preflight\"}\n' > $legacy/data/update-status.json; printf '{}\n' > $legacy/data/host-update-request.json; printf 'legacy-data\n' > $legacy/data/.qualification-marker"
     # Use the actual host transition code, not a second migration algorithm.
-    L python3 -c '
-import importlib.util,sys
-spec=importlib.util.spec_from_file_location("transition","/tmp/transition.py")
-m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-m.resolve_release=lambda:sys.argv[2]
-m.migrate(sys.argv[1])
-' "$oldid" "$IMAGE"
+    # Stream the checksum-verified migration artifact into Python. No
+    # /tmp file or earlier docker cp must survive a legacy container startup.
+    transition="$WORK/dist/npm-improved-v1.8.3-transition.py"
+    transition_hash=$(sha256sum "$transition" | cut -d ' ' -f 1)
+    cmp "$SOURCE/scripts/transition-to-embedded.py" "$transition"
+    docker exec -i "$LAB" python3 -c '
+import hashlib, sys, types
+source = sys.stdin.buffer.read()
+if hashlib.sha256(source).hexdigest() != sys.argv[3]:
+    raise RuntimeError("Migration artifact transfer checksum mismatch")
+module = types.ModuleType("transition")
+sys.modules[module.__name__] = module
+exec(compile(source, "transition-to-embedded.py", "exec"), module.__dict__)
+module.resolve_release = lambda: sys.argv[2]
+module.migrate(sys.argv[1])
+' "$oldid" "$IMAGE" "$transition_hash" < "$transition"
     wait_ready
     assert_single
     [[ $(L cat /opt/npm-improved/data/.qualification-marker) == legacy-data ]]
