@@ -1574,19 +1574,65 @@ Exercise ordinary TCP, UDP and TLS passthrough streams, then multiple visible SN
 
 ### Q-027 — Stream client IP forwarding (PROXY protocol)
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Traditional stream forwarding only; no inbound or outbound PROXY protocol.
+- B — Optional outbound PROXY protocol for compatible TCP backends, disabled by default and explicitly enabled for applicable streams or SNI destinations according to qualified native NGINX capabilities.
+- C — Optional inbound and outbound PROXY protocol, with dedicated trusted inbound listener configurations and additional source-trust requirements.
+- D — Custom client IP forwarding requirements.
+
+Advice presented: B provides useful original-client connection metadata for compatible backend logging and access controls without introducing an inbound source-trust boundary or transparent-routing architecture. The backend must explicitly understand the PROXY protocol header; incompatible applications may reject or misinterpret the connection. Use native NGINX Open Source functionality rather than implement another protocol handler. The illustrated addresses were examples, not approved defaults.
+
+#### Owner's verbatim answer
+
+> Q-027 — My decision: Optional outbound PROXY protocol
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-113 | NPMi MUST support optional outbound PROXY protocol for compatible TCP stream backends using qualified native NGINX Open Source capabilities. It MUST be disabled by default and require explicit configuration. | Create a default stream and verify that no PROXY header is injected; explicitly enable the feature and verify that a compatible backend parses actual forwarded connection metadata. |
+| PRX-114 | Outbound PROXY protocol MUST have a straightforward control in applicable stream configuration. Applicable SNI destinations and backend pools MUST support the feature where the selected NGINX configuration can enforce it correctly. Incompatible combinations MUST be rejected or explicitly reported rather than silently ignored. Exact configuration granularity remains OPEN where native capability imposes constraints. | Exercise ordinary streams, compatible pools and SNI routes with the feature enabled and disabled; test mixed or incompatible backend configurations and verify actual wire behavior. Resolve any material limitations with the owner. |
+| PRX-115 | Forwarded metadata MUST reflect trustworthy connection information actually available to NPMi. The application MUST distinguish the transport peer address from reported original-client metadata and MUST NOT invent an original address when Docker, NAT or another intermediary obscures it. | Capture real backend connections in applicable host and bridge configurations using IPv4 and IPv6; compare forwarded source/destination metadata against observed connection details and document limitations. |
+| PRX-116 | The management interface and documentation MUST explicitly warn that backend support is required and that enabling PROXY protocol against an incompatible backend can break connections. Supported wire versions and native NGINX build/module capabilities MUST be documented and qualified; no unverified protocol version or UDP support may be advertised. | Test compatible and incompatible backend fixtures, inspect actual header bytes and the shipped NGINX build, and verify operator-facing descriptions match runtime behavior. |
+| PRX-117 | Preserve approved TCP TLS passthrough and SNI routing when using compatible PROXY-aware TLS backends. NPMi MUST NOT terminate or decrypt TLS merely to forward connection metadata. | Connect with real TLS clients to a backend that parses PROXY metadata before TLS negotiation; verify selected backend, original metadata, backend certificate presentation and successful encrypted traffic. |
+| PRX-118 | Preserve approved stream pooling, passive failure detection and optional active TCP connection checks. Health status MUST remain truthful about transport reachability, including where a backend requires PROXY headers for application traffic; do not treat a bare successful TCP connection as proof of PROXY compatibility. | Exercise enabled pools, active checks, failover, recovery and incompatible backend behavior; verify actual new-session routing and reported health semantics. |
+| PRX-119 | Inbound PROXY protocol interpretation, transparent source-address spoofing, additional host routing changes or elevated privileges MUST NOT be introduced by this decision. Ordinary incoming TCP traffic MUST NOT gain trusted original-client identity merely by supplying a PROXY-like header. | Review effective listeners, privileges and configuration; submit crafted incoming metadata and verify NPMi does not treat it as trusted source identity. Document that an ordinary stream may transparently relay application bytes without interpreting them. |
+| PRX-120 | Outbound PROXY protocol changes MUST use immediate validated Save and Apply, preserve known-good configuration on failure, and remain integrated with the single-container, shared-codebase and practical-simplicity architecture. | Exercise enable/disable changes, invalid combinations, activation failure and recovery; verify unrelated streams, HTTP proxy traffic and independent Admin access remain functional. Inspect runtime inventory for unapproved services or dependencies. |
+
+#### Scope, restrictions and operational implications
+
+- Option B is approved. Inbound PROXY interpretation from option C is not approved; traditional forwarding remains the default. Preserve PRX-091–112 and previous requirements.
+- PROXY protocol conveys connection metadata; it does not change the actual upstream TCP peer address. Trusting the forwarded metadata is a backend deployment responsibility; document the need for the backend to restrict trusted PROXY senders appropriately.
+- NGINX outbound PROXY support and version/configuration granularity must be qualified against the actual shipped NGINX Open Source build. Do not imply that different SNI destinations on the same native listener can always independently choose incompatible header settings.
+- Exact supported outbound wire version, listener versus destination configuration granularity, IPv4/IPv6 metadata behavior, compatibility with SNI maps and pools, and migration mappings remain OPEN where material. UDP PROXY support, inbound PROXY interpretation, transparent proxy routing and arbitrary protocol-specific metadata extensions are not approved.
+- The technical reference is https://docs.nginx.com/nginx/admin-guide/load-balancer/using-proxy-protocol/ ; actual module/version and runtime support must be established during qualification.
+- No application code, deployment, production configuration, release artifact or runtime test has been changed or produced.
+
+#### Required verification
+
+Use actual TCP clients and PROXY-aware backend fixtures to inspect transmitted wire headers, source/destination metadata, default-disabled behavior, IPv4/IPv6 and compatible network modes. Exercise PROXY-aware TLS passthrough, applicable SNI routes and pools, active TCP health checks, failover and recovery. Test incompatible destinations, forged inbound metadata, configuration conflicts and failed activation; verify truthful status, known-good preservation, unrelated traffic and independent administration. Qualify the actual shipped NGINX capabilities on all approved architectures. Document limitations and resolve material conflicts with the owner before implementation or release qualification.
+
+### Q-028 — TLS termination for Streams
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Should Streams support the PROXY protocol so compatible backend applications can receive original client connection information instead of seeing only the NPMi proxy address?
+Should NPMi be able to terminate TLS itself for non-HTTP TCP streams, in addition to the already approved encrypted passthrough modes?
 
-- A — Ordinary stream forwarding only. Preserve the normal transport proxy behavior; do not prepend PROXY protocol headers or accept them from incoming connections. Clearly document the source address seen by backends.
-- B — Optional outbound PROXY protocol for compatible TCP backends. Disabled by default; enable explicitly per applicable stream or SNI destination according to the qualified native NGINX configuration. Forward actual connection metadata using the supported protocol version(s); document the exact backend compatibility requirement. Do not accept inbound PROXY protocol or enable transparent source-address spoofing by implication.
-- C — Both optional outbound PROXY protocol and explicitly configured inbound PROXY protocol on dedicated trusted listener configurations. Only deliberately authorized upstream load balancers may supply asserted original client metadata; reject or prevent untrusted sources from using the inbound mode. Preserve accurate distinction between transport peer and asserted client address. Additional trust policy and capability qualification are required.
-- D — Another explicitly specified stream client-IP forwarding policy.
+- A — Preserve traditional TCP forwarding and optional SNI-based TLS passthrough only. The backend remains responsible for TLS termination and its certificates. Do not add a native stream TLS termination or upstream TLS origination feature.
+- B — Add optional TLS termination for compatible TCP streams using the shared NPMi certificate management capability. NPMi presents the selected certificate and decrypts the incoming TLS connection, forwarding the resulting TCP application bytes to a configured plaintext backend. Preserve ordinary forwarding and TLS passthrough as separate modes. Stream TLS termination MUST be explicit, never automatically inferred from a port number. Upstream re-encryption, mutual TLS and application-specific STARTTLS handling are not included by implication.
+- C — Everything in B plus optional TLS encryption and certificate/identity verification for connections from NPMi to compatible TCP backends. Clearly distinguish passthrough, termination to plaintext and termination with re-encryption. Require qualification of native NGINX compatibility and approved trust policy.
+- D — Another explicitly specified stream TLS policy.
 
-Advice only: B is recommended under GOV-002. It provides practical client address visibility for compatible backend services and logging/security applications without introducing another inbound trust boundary or a transparent-routing architecture. PROXY protocol adds a header at the beginning of the forwarded connection; a backend must explicitly understand it or the connection may fail, including TLS passthrough services. Native NGINX Open Source version/module capabilities must be qualified; do not promise arbitrary PROXY protocol versions or UDP support. C is useful if NPMi itself operates behind a trusted Layer 4 load balancer but adds significant source-trust and listener configuration responsibilities. A is the simplest alternative. Exact protocol version, stream/pool/SNI compatibility, source metadata availability in host/bridge modes and configuration controls remain OPEN. No new privileges, host routing changes, external service, or dependencies are approved by this advice.
+Advice only: A is recommended under GOV-002 unless the owner has a concrete need for NPMi to manage certificates for non-HTTP services that cannot conveniently manage their own TLS. The approved passthrough and SNI routing already cover compatible encrypted services and retain encryption to their backends. B offers a practical centralized certificate use case but creates a new decryption boundary and certificate lifecycle responsibility; plaintext backend transport must be deliberate. C adds the ability to encrypt both legs but requires a second TLS identity/trust policy. Neither B nor C automatically supports protocols that negotiate TLS through STARTTLS, and no general TLS interception, additional service, new dependency or arbitrary protocol inspection is proposed. Native NGINX Open Source stream TLS capabilities require actual qualification. Exact certificates, defaults, supported protocol versions, SNI interactions and trust rules remain OPEN if the feature is approved.
 
-Technical reference for qualification: https://docs.nginx.com/nginx/admin-guide/load-balancer/using-proxy-protocol/
+Technical reference for qualification: https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html and https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html
 
-Acceptance criteria: pending explicit owner choice. Verify ordinary streams remain unchanged when disabled. For approved outbound support, test real TCP backend parsing and original connection metadata, compatible TLS passthrough, unsupported backends, and actual network-mode source visibility. If inbound support is approved, test trusted and untrusted senders and attempts to forge source identity. Preserve existing health checks, failover, validated activation and independent administration. No implementation is authorized.
+Acceptance criteria: pending explicit owner answer. Preserve ordinary streams and already approved TLS passthrough/SNI behavior. If termination is approved, verify actual NPMi-presented certificate, incoming TLS negotiation, expected backend transport, applicable pool/failover and PROXY compatibility, valid configuration activation and independent administration. If upstream encryption is approved, additionally verify backend identity and certificate validation, failed trust handling and no silent downgrade. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
