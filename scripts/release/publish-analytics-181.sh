@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Local dockeradm publication; no hosted CI or proxy host deployment.
 set -Eeuo pipefail
+# v1.8.1 was withdrawn after Docker rejected its image layer depth.
+# Do not reuse this publisher or re-promote any v1.8.1 channel.
+printf '%s\n' 'WITHDRAWN: v1.8.1 publication is disabled; do not publish or promote these images.' >&2
+exit 1
 umask 077
 REPO=gigabytegrove/npm-improved
 BASE=v1.8.0
