@@ -75,7 +75,7 @@ if ! docker image inspect "$DIND" >/dev/null 2>&1; then docker pull "$DIND"; fi
 mkdir -p "$WORK/lab"
 printf 'FROM %s\nRUN apk add --no-cache python3 tar\n' "$DIND" > "$WORK/lab/Dockerfile"
 docker build --pull=false -t "$TEST_IMAGE" "$WORK/lab"
-LAB=$(docker run -d --name "npmi-183-runtime-test-$" --privileged --network none \
+LAB=$(docker run -d --name "npmi-183-runtime-test-${BASHPID}" --privileged --network none \
     -e DOCKER_TLS_CERTDIR= "$TEST_IMAGE" dockerd --host=unix:///var/run/docker.sock \
     --storage-driver=overlay2 --iptables=false --ip6tables=false)
 ready=0
