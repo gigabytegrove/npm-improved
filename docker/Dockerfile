@@ -67,7 +67,7 @@ RUN test "$(node -v)" = v24.22.1 && test "$(yarn --version)" = 1.22.22 && yarn i
 COPY frontend/ ./
 ARG BUILD_VERSION
 RUN node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
-RUN yarn locale-compile && yarn vitest run src/pages/Settings/Firewall.test.ts src/modules/instanceFirewallVisibility.test.ts src/hooks/useReleaseChannel.test.tsx src/modules/copyText.test.ts && yarn build
+RUN yarn locale-compile && yarn vitest run && yarn build
 
 # Clean runtime: NGINX is installed once by its upstream image. The app
 # filesystem, dependencies and binaries are assembled from current source.
@@ -153,7 +153,6 @@ RUN set -eux; \
     npm_config_nodedir=/usr/local yarn install --frozen-lockfile; \
     node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'; \
     node --input-type=module -e 'import fs from "node:fs"; import { builtinDefaultSiteTemplate } from "./lib/default-site-template.js"; fs.writeFileSync("/var/www/html/index.html", builtinDefaultSiteTemplate({ includeNode: false }), { mode: 0o644 });'; \
-    node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/instance-security-policy.test.js test/default-site-template.test.js test/release-versions.test.js test/update-channels.test.js; \
     yarn cache clean
 
 EXPOSE 80 81 443

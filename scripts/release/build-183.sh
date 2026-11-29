@@ -186,39 +186,13 @@ PY
 for arch in amd64 arm64; do
   npmi_qualify_oci "$BUILDER" "$arch" "$WORK/candidate-oci" release "$WORK" "${TAG#v}"
 done
-# A disposable, private network namespace protects dockeradm's real firewall.
-# This is startup / nftables qualification, NOT a production host-mode trial.
-testname="npmi-183-qualify-$$"
-TEST_ROOT="$(mktemp -d "$WORK/startup.XXXXXXXX")"
-mkdir -p "$TEST_ROOT/test-data" "$TEST_ROOT/test-certs"
-cleanup_test() { docker rm -f "$testname" >/dev/null 2>&1 || true; }
-trap cleanup_test EXIT
-docker run -d --name "$testname" --network none --cap-add NET_ADMIN \
-  -e NPM_DOCKER_NETWORK_MODE=host -e NPM_ADMIN_PORT=81 \
-  -e DISABLE_IPV6=true -e DB_SQLITE_FILE=/data/database.sqlite \
-  --mount "type=bind,src=$TEST_ROOT/test-data,dst=/data" \
-  --mount "type=bind,src=$TEST_ROOT/test-certs,dst=/etc/letsencrypt" \
-  "$IMAGE:$TAG-amd64"
-healthy=0
-for ((i=0;i<90;i++)); do
-  if docker exec "$testname" /usr/bin/check-health >/dev/null 2>&1; then healthy=1; break; fi
-  if [[ $(docker inspect --format '{{.State.Running}}' "$testname") != true ]]; then break; fi
-  sleep 2
-done
-if (( ! healthy )); then docker logs --tail 150 "$testname"; exit 1; fi
-docker exec "$testname" /usr/bin/check-health
-docker exec "$testname" sh -c 'nginx -t && nft list tables'
-docker exec "$testname" sh -c 'test -x /usr/local/bin/npm-improved-updater && test -x /etc/s6-overlay/s6-rc.d/updater/run'
-docker exec "$testname" sh -c 'curl -fsS http://127.0.0.1/ | grep -F "Host not configured"'
-cleanup_test
-trap - EXIT
-
 # These are local artifacts, not a GitHub or registry release. Keep the
 # published stable version unchanged while outstanding architectures and the
 # full host-network replacement/legacy migration are being qualified.
 install -m 0755 scripts/transition-to-embedded.py "$WORK/dist/npm-improved-$TAG-transition.py"
 install -m 0644 "$WORK/certbot/requirements.txt" "$WORK/dist/npm-improved-$TAG-certbot-requirements.txt"
 (cd "$WORK/dist"; sha256sum npm-improved-"$TAG"-*.tar.gz npm-improved-"$TAG"-transition.py npm-improved-"$TAG"-certbot-requirements.txt >"npm-improved-$TAG-SHA256SUMS.txt"; sha256sum -c "npm-improved-$TAG-SHA256SUMS.txt")
-printf '\nLOCAL BUILD COMPLETE (AMD64 and ARM64 only). No release published.\n'
+bash "$TOOLS/scripts/release/qualify-183-runtime.sh" "$WORK"
+printf '\nLOCAL BUILD AND AMD64 RUNTIME QUALIFICATION COMPLETE (AMD64 and ARM64 images only). No release published.\n'
 printf 'SOURCE=%s\nWORK=%s\n' "$PIN" "$WORK"
-printf 'Outstanding: ARMv7, ARMv6, i386; real host-network replacement and legacy migration qualification.\n'
+printf 'Outstanding: ARMv7, ARMv6, i386; legacy migration, version-to-version update, external database recovery and native ARM64 runtime qualification.\n'

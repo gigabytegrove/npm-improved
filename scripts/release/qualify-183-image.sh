@@ -31,7 +31,7 @@ RUN set -eux; \
       if [ "$EXPECTED_ARCH" = x64 ]; then nft --version; fi; \
       nginx -v 2>&1 | grep -F 'nginx/1.31.8'; \
       getcap /usr/local/bin/npm-improved-control-plane | grep -F cap_net_bind_service; \
-      node --test --test-concurrency=1 test/analytics-*.test.js test/proxy-analytics*.test.js test/node-analytics.test.js test/node-stream-analytics.test.js test/host-traffic-intelligence.test.js test/instance-security-policy.test.js test/default-site-template.test.js test/release-versions.test.js test/update-channels.test.js; \
+      node --test --test-concurrency=1 test/*.test.js; \
     fi
 DOCKERFILE
   echo "=== BuildKit execution qualification: linux/$arch ($mode) ==="
