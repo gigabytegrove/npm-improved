@@ -16,7 +16,7 @@ if [[ "$(git -C "$TOOLS" rev-parse HEAD)" != "$PIN" ]]; then
   git -C "$TOOLS" cat-file -e "$PIN^{commit}"
   git -C "$TOOLS" merge-base --is-ancestor "$PIN" HEAD
   while IFS= read -r changed; do
-    case "$changed" in scripts/release/*|scripts/ci/docker-release-to-oci.py) ;; *) echo "Unexpected runtime source difference: $changed" >&2; exit 1;; esac
+    case "$changed" in scripts/release/*|scripts/ci/docker-release-to-oci.py|backend/test/node-analytics.test.js) ;; *) echo "Unexpected runtime source difference: $changed" >&2; exit 1;; esac
   done < <(git -C "$TOOLS" diff --name-only "$PIN" HEAD)
 fi
 [[ "$(cat "$SOURCE/.version")" == 1.8.1 ]]
@@ -85,6 +85,8 @@ source "$TOOLS/scripts/release/select-builder.sh"
 bash "$TOOLS/scripts/release/test-select-builder.sh"
 source "$TOOLS/scripts/release/qualify-image.sh"
 bash "$TOOLS/scripts/release/test-qualify-image.sh"
+export NPMI_QUALIFICATION_TEST="$TOOLS/backend/test/node-analytics.test.js"
+test -s "$NPMI_QUALIFICATION_TEST"
 BUILDER="$(select_npmi_builder "$WORK")"
 echo "Selected builder: $BUILDER"
 docker buildx inspect "$BUILDER" --bootstrap
@@ -180,8 +182,9 @@ for TAG in "${TAGS[@]}"; do
     package_local "$TAG" "$ARCH"
   fi
 done
+# Qualify the architecture that failed first, before additional work.
 # No public release or registry image is changed before all six archives qualify.
-for ARCH in amd64 arm64; do
+for ARCH in arm64 amd64; do
   for TAG in "${TAGS[@]}"; do
     VERSION="${TAG#v}"
     APP="$APP_REPO:$TAG"

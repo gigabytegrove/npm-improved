@@ -31,8 +31,28 @@ test("Node Analytics Center aggregates local hosts, filters, timestamps and safe
   fs.writeFileSync(path.join(process.env.NPM_ANALYTICS_LOG_DIR, "proxy-host-2_analytics.log"),
     logLine(404, 50, "/c"));
   try {
-    assert.equal(collector.ingestAnalyticsLogs(), 3);
+    // The production collector deliberately returns after a 1.5-second
+    // polling budget. Cold SQLite initialization and CPU contention can
+    // exhaust the first pass, especially under ARM64 emulation. Verify
+    // eventual complete ingestion rather than a wall-clock race.
+    let collected = 0;
+    for (let pass = 1; pass <= 12 && collected < 3; pass++) {
+      const started = Date.now();
+      const count = collector.ingestAnalyticsLogs();
+      collected += count;
+      console.info(`Node analytics ingestion pass ${pass}: ${count} accepted, ${Date.now() - started} ms`);
+      assert.ok(collected <= 3, "Ingestion must not duplicate requests");
+    }
+    assert.equal(collected, 3, "All three requests must be ingested within twelve bounded polls");
+    const storage = collector.getAnalyticsDatabase();
+    assert.equal(storage.prepare("SELECT COUNT(*) AS n FROM analytics_event").get().n, 3);
+    for (const name of ["proxy-host-1_analytics.log", "proxy-host-2_analytics.log"]) {
+      const fileSize = fs.statSync(path.join(process.env.NPM_ANALYTICS_LOG_DIR, name)).size;
+      const cursor = storage.prepare("SELECT position FROM analytics_cursor WHERE file_name=?").get(name);
+      assert.equal(cursor?.position, fileSize, `All bytes must be checkpointed for ${name}`);
+    }
     assert.equal(collector.ingestAnalyticsLogs(), 0);
+    assert.equal(storage.prepare("SELECT COUNT(*) AS n FROM analytics_event").get().n, 3);
     const all = getNodeAnalytics({ hours: 24 });
     assert.equal(all.requests, 3);
     assert.equal(all.bytes_out, 650);
