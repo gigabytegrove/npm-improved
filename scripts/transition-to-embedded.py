@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""One-time migration from legacy NPMi Compose deployments to embedded updates.
+
+No service, watcher, timer, additional container or host updater is installed.
+The old installation is retained until health, data and identity are verified.
+"""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = Path("/opt/npm-improved")
+NAME = "npm-improved"
+IMAGE = "ghcr.io/gigabytegrove/npm-improved"
+VERSION = "v1.8.3"
+LABEL = "io.gigabytegrove.npmi.deployment"
+ACTIVE = {"preflight", "pulling", "staging", "restarting", "verifying", "rolling_back"}
+INTERNAL_ENV = {"NPM_IMAGE", "NPM_HOST_PROJECT_DIR", "NPM_DOCKER_NETWORK_MODE",
+                "NPM_ADMIN_PORT", "COMPOSE_PROJECT_NAME", "COMPOSE_FILE", "NPM_FIREWALL_IMAGE"}
+MOUNTS = {"/data": "data", "/etc/letsencrypt": "letsencrypt"}
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+def run(*argv, capture=False, timeout=120, check=True):
+    return subprocess.run([str(x) for x in argv], check=check, timeout=timeout,
+                          text=True, stdout=subprocess.PIPE if capture else None,
+                          stderr=subprocess.PIPE if capture else None)
+
+def output(*argv, timeout=60):
+    return run(*argv, capture=True, timeout=timeout).stdout.strip()
+
+def inspect(cid):
+    return json.loads(output("docker", "inspect", cid))[0]
+
+def labels(c):
+    return c["Config"].get("Labels") or {}
+
+def environment(service):
+    value = service.get("environment") or {}
+    if isinstance(value, dict):
+        return dict(value)
+    return dict(item.split("=", 1) if "=" in item else (item, None) for item in value)
+
+def project_ids(project):
+    return output("docker", "ps", "-aq", "--no-trunc", "--filter",
+                  "label=com.docker.compose.project=" + project).splitlines()
+
+def replace_root(value, old, new=ROOT):
+    if isinstance(value, str):
+        before = str(old)
+        return str(new) + value[len(before):] if value == before or value.startswith(before + "/") else value
+    if isinstance(value, list):
+        return [replace_root(v, old, new) for v in value]
+    if isinstance(value, dict):
+        return {k: replace_root(v, old, new) for k, v in value.items()}
+    return value
+
+def port_for(app):
+    old = int(environment(app).get("NPM_ADMIN_PORT") or 81)
+    result = set()
+    for row in app.get("ports") or []:
+        target = int(row["target"])
+        published = str(row.get("published", target))
+        require(published.isdecimal() and row.get("host_ip", "") in ("", "0.0.0.0", "::"),
+                "Restricted or nonstandard port mapping cannot be converted automatically")
+        if target == old and row.get("protocol", "tcp") == "tcp":
+            result.add(int(published))
+        else:
+            require(int(published) == target, "Remapped web or stream port cannot be preserved with host networking")
+    require(len(result) <= 1, "Ambiguous management port")
+    admin = next(iter(result), old)
+    require(1 <= admin <= 65535 and admin not in (80, 443, 3000), "Invalid management port")
+    return admin
+
+def candidate_model(raw, resolved, old):
+    require(set(resolved["services"]) <= {"app", "firewall"} and "app" in resolved["services"],
+            "Additional Compose services require a separately qualified database transition")
+    app = resolved["services"]["app"]
+    require(app.get("network_mode") in (None, "", "bridge", "host"), "Unsupported existing network mode")
+    require(not (set(app.get("networks") or {}) - {"default"}), "Custom networks require explicit conversion")
+    require(not app.get("entrypoint") and not app.get("command"), "Custom entrypoint or command is not supported")
+    admin = port_for(app)
+    model = replace_root(raw, old)
+    model["name"] = NAME
+    model["services"].pop("firewall", None)
+    model.pop("networks", None)
+    new = model["services"]["app"]
+    for key in ("ports", "networks", "build"):
+        new.pop(key, None)
+    deps = new.pop("depends_on", {}) or {}
+    require(not (set(deps) - {"firewall"}), "Unexpected dependency")
+    new.update(container_name=NAME, network_mode="host", image="\${NPM_IMAGE}")
+    new["cap_add"] = list(dict.fromkeys([*(new.get("cap_add") or []), "NET_ADMIN"]))
+    new["environment"] = environment(new)
+    new["environment"].update(NPM_DOCKER_NETWORK_MODE="host",
+                              NPM_HOST_PROJECT_DIR=str(ROOT), NPM_ADMIN_PORT=str(admin))
+    # Use fully resolved mounts to preserve exact sources, access modes and
+    # bind options. Remove only the superseded socket/project bindings.
+    volumes = replace_root(app.get("volumes") or [], old)
+    require(all(isinstance(x, dict) and x.get("type") == "bind" for x in volumes),
+            "Named volumes require a verified volume-to-bind transition")
+    volumes = [x for x in volumes if x.get("target") not in
+               ("/var/run/docker.sock", "/run/npm-improved/project")]
+    for target, source in (("/var/run/docker.sock", "/var/run/docker.sock"),
+                           ("/run/npm-improved/project", str(ROOT))):
+        volumes.append({"type": "bind", "source": source, "target": target,
+                        "bind": {"create_host_path": False}})
+    new["volumes"] = volumes
+    new["healthcheck"] = {"test": ["CMD", "/usr/bin/check-health"],
+                          "interval": "10s", "timeout": "8s", "retries": 12, "start_period": "30s"}
+    return model
+
+def candidate_env(text, image):
+    kept = []
+    for line in text.splitlines():
+        match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if not match or match.group(1) not in {"NPM_IMAGE", "NPM_HOST_PROJECT_DIR",
+                                              "COMPOSE_PROJECT_NAME", "COMPOSE_FILE", "NPM_FIREWALL_IMAGE"}:
+            kept.append(line)
+    return "\n".join(kept + ["NPM_IMAGE=" + image, "NPM_HOST_PROJECT_DIR=" + str(ROOT),
+                            "COMPOSE_PROJECT_NAME=" + NAME]) + "\n"
+
+def compose(root, project, files, env, *args):
+    command = ["docker", "compose", "--project-directory", str(root), "-p", project]
+    for file in files:
+        command += ["-f", str(file)]
+    return [*command, "--env-file", str(env), *args]
+
+def model(root, project, files, env, raw=False):
+    flags = ["--no-interpolate", "--no-normalize", "--no-path-resolution", "--no-env-resolution"] if raw else []
+    return json.loads(output(*compose(root, project, files, env, "config", "--format", "json", *flags)))
+
+def atomic(path, data, mode=0o600):
+    fd, name = tempfile.mkstemp(prefix=".npmi-write-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, path)
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+def check_regular(path):
+    require(path.is_file() and not path.is_symlink(), "Missing or unsafe file: " + str(path))
+
+def identity(root, filename):
+    dbpath = root / "data" / filename
+    check_regular(dbpath)
+    with sqlite3.connect(dbpath.as_uri() + "?mode=ro", uri=True, timeout=10) as db:
+        require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "SQLite integrity check failed")
+        tables = {x[0] for x in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        counts = {name: db.execute('SELECT count(*) FROM "' + name + '"').fetchone()[0]
+                  for name in ("user", "proxy_host", "redirection_host", "dead_host", "stream",
+                               "certificate", "access_list") if name in tables}
+        row = None
+        if "setting" in tables:
+            db.row_factory = sqlite3.Row
+            found = db.execute("SELECT * FROM setting WHERE id='instance-sync'").fetchone()
+            if found:
+                row = dict(found)
+                row["meta"] = json.loads(row["meta"])
+        secret = root / "data/cluster-secret"
+        digest = None
+        if secret.exists():
+            check_regular(secret)
+            digest = hashlib.sha256(secret.read_bytes()).hexdigest()
+        return counts, row, digest
+
+def verify_identity(before, after):
+    for key, count in before[0].items():
+        require(after[0].get(key) == count, "Persistent row count changed: " + key)
+    if before[1] is not None:
+        require(after[1] is not None and before[1]["value"] == after[1]["value"], "NPMX setting changed")
+        for key in ("node_id", "role", "primary_url", "public_url", "node_name", "interval_seconds"):
+            require(before[1]["meta"].get(key) == after[1]["meta"].get(key), "NPMX identity changed: " + key)
+    require(before[2] == after[2], "NPMX cluster credential changed")
+
+def database_filename(c, root):
+    env = environment({"environment": c["Config"]["Env"]})
+    runtime = root / "data/database-config.json"
+    if runtime.exists():
+        check_regular(runtime)
+        db = json.loads(runtime.read_text())
+        require(db.get("version") == 1 and db.get("engine") == "sqlite",
+                "External database migration requires qualified database recovery")
+        filename = db.get("sqlite", {}).get("filename", "/data/database.sqlite")
+    else:
+        require(not any(env.get(k) for k in ("DB_MYSQL_HOST", "DB_POSTGRES_HOST")),
+                "External database migration requires qualified database recovery")
+        filename = env.get("DB_SQLITE_FILE") or "/data/database.sqlite"
+    p = Path(filename)
+    require(p.is_absolute() and p.is_relative_to("/data") and ".." not in p.parts,
+            "Database must reside inside the preserved data mount")
+    name = p.relative_to("/data")
+    require((root / "data" / name).resolve() == root / "data" / name, "Unsafe database path")
+    return name
+
+def health(cid, expected=None, embedded=False, timeout=240):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        c = inspect(cid)
+        if not c["State"]["Running"]:
+            raise RuntimeError("Application container exited")
+        if run("docker", "exec", cid, "/usr/bin/check-health", capture=True, check=False, timeout=15).returncode == 0:
+            if expected is None or environment({"environment": c["Config"]["Env"]}).get("NPM_BUILD_VERSION", "").lstrip("v") == expected.lstrip("v"):
+                run("docker", "exec", cid, "nginx", "-t")
+                if not embedded:
+                    return
+                ready = run("docker", "exec", cid, "cat", "/run/npm-improved/embedded-updater-ready.json",
+                            capture=True, check=False)
+                if ready.returncode == 0 and json.loads(ready.stdout).get("ready") is True:
+                    return
+        time.sleep(2)
+    raise RuntimeError("Application health verification timed out")
+
+def units_for(root):
+    unit = "npm-improved-update-" + hashlib.sha256(str(root).encode()).hexdigest()[:12]
+    return unit, [unit + ".path", unit + "-maintenance.timer"], [unit + ".service", unit + "-maintenance.service"]
+
+def systemd_active(unit):
+    return run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0
+
+def resolve_release():
+    req = urllib.request.Request("https://api.github.com/repos/gigabytegrove/npm-improved/releases/tags/" + VERSION,
+                                 headers={"User-Agent": "NPMi-transition", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as res:
+        release = json.loads(res.read(2 * 1024 * 1024))
+    require(release.get("tag_name") == VERSION and not release.get("draft") and not release.get("prerelease"),
+            "The stable release has not been published")
+    commit = release.get("target_commitish", "")
+    require(re.fullmatch(r"[a-f0-9]{40}", commit), "Published release does not identify an immutable source revision")
+    run("docker", "pull", IMAGE + ":" + VERSION, timeout=1800)
+    image = json.loads(output("docker", "image", "inspect", IMAGE + ":" + VERSION))[0]
+    metadata = image["Config"]["Labels"]
+    require(metadata.get(LABEL) == "self-contained-host" and
+            metadata.get("org.opencontainers.image.version", "").lstrip("v") == VERSION.lstrip("v") and
+            metadata.get("org.opencontainers.image.revision") == commit and
+            0 < len(image["RootFS"]["Layers"]) <= 100, "Unqualified release image")
+    matches = [d for d in image.get("RepoDigests") or [] if d.startswith(IMAGE + "@sha256:")]
+    require(len(matches) >= 1, "Image does not have an immutable registry digest")
+    return matches[0]
+
+def discover(selected):
+    if selected:
+        return inspect(selected)
+    ids = output("docker", "ps", "-q", "--no-trunc", "--filter",
+                 "label=com.docker.compose.service=app").splitlines()
+    candidates = [inspect(cid) for cid in ids]
+    candidates = [c for c in candidates if c["Config"]["Image"].startswith((IMAGE + ":", IMAGE + "@", "npm-improved:"))]
+    require(len(candidates) == 1, "Expected exactly one running NPMi deployment; use --container to select one")
+    return candidates[0]
+
+def migrate(selected):
+    require(os.geteuid() == 0, "Run as root")
+    os.umask(0o077)
+    c = discover(selected)
+    require(c["State"]["Running"], "Existing application must be running")
+    require(c["Config"]["Image"].startswith((IMAGE + ":", IMAGE + "@", "npm-improved:")), "Not an NPMi application")
+    require(labels(c).get(LABEL) != "self-contained-host", "This application already uses embedded updates")
+    project = labels(c).get("com.docker.compose.project")
+    old = Path(labels(c).get("com.docker.compose.project.working_dir", ""))
+    require(project and old.is_absolute() and old.is_dir() and old.resolve() == old and old != Path("/"),
+            "Invalid legacy Compose project")
+    require(old == ROOT or (not ROOT.exists() and not ROOT.is_symlink() and
+            old.stat().st_dev == ROOT.parent.stat().st_dev), "Canonical installation directory is occupied or on another filesystem")
+    require(not ROOT.is_relative_to(old) or old == ROOT, "Cannot relocate a parent of the canonical installation")
+    require(not os.path.ismount(old), "Installation root is a mountpoint")
+    files = [Path(x) for x in labels(c).get("com.docker.compose.project.config_files", "").split(",") if x]
+    require(files and all(f.is_absolute() for f in files), "Missing existing Compose configuration")
+    base = [f for f in files if f.parent == old and f.name != "compose.firewall.yaml"]
+    require(len(base) == 1, "Multiple application Compose files require explicit review")
+    for f in files:
+        check_regular(f)
+    check_regular(old / ".env")
+    for p in ("data", "letsencrypt"):
+        require((old / p).is_dir() and not (old / p).is_symlink(), "Invalid persistent directory")
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        point = line.split()[4].replace(r"\040", " ")
+        require(not point.startswith(str(old) + "/"), "Nested mount in installation must be preserved explicitly")
+    mounts = {m["Destination"]: m for m in c["Mounts"]}
+    for target, relative in MOUNTS.items():
+        require(mounts.get(target, {}).get("Type") == "bind" and
+                mounts[target]["Source"] == str(old / relative) and mounts[target]["RW"],
+                "Unexpected persistent mount: " + target)
+    ids = project_ids(project)
+    others = [inspect(x) for x in ids if x != c["Id"]]
+    require(all(labels(x).get("com.docker.compose.service") == "firewall" for x in others) and len(others) <= 1,
+            "Additional project containers require explicit review")
+    if project != NAME:
+        require(not project_ids(NAME), "Canonical project name already in use")
+    taken = run("docker", "inspect", NAME, capture=True, check=False)
+    require(taken.returncode != 0 or json.loads(taken.stdout)[0]["Id"] == c["Id"], "Canonical container name already in use")
+    dbfile = database_filename(c, old)
+    before = identity(old, dbfile)
+    resolved = model(old, project, files, old / ".env")
+    raw = model(old, project, files, old / ".env", raw=True)
+    candidate = candidate_model(raw, resolved, old)
+    require(all(environment({"environment": c["Config"]["Env"]}).get(k) == v for k, v in
+                environment(resolved["services"]["app"]).items() if v is not None),
+            "Existing Compose environment differs from the running application")
+    expected_mounts = {v["target"]: v["source"] for v in resolved["services"]["app"].get("volumes", [])}
+    require(expected_mounts == {m["Destination"]: m["Source"] for m in c["Mounts"] if m["Type"] == "bind"},
+            "Existing Compose mounts differ from running application")
+    require(all(m["Type"] == "bind" for m in c["Mounts"]), "Unexpected named or anonymous volume")
+    if c["HostConfig"]["NetworkMode"] != "host":
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 3000))
+    image = resolve_release()
+    unit, watchers, jobs = units_for(old)
+    has_systemd = Path("/run/systemd/system").is_dir()
+    active_watchers = [w for w in watchers if has_systemd and systemd_active(w)]
+    require(not any(has_systemd and systemd_active(j) for j in jobs), "An existing updater job is active")
+    require(not (old / "data/host-update-request.json").exists(), "Legacy update is queued")
+    status = old / "data/update-status.json"
+    if status.exists():
+        check_regular(status)
+        require(json.loads(status.read_text()).get("state") not in ACTIVE, "An existing update is active")
+    recovery = Path("/root") / ("npm-improved-transition-" + time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()) + ".tar")
+    original_mode = stat.S_IMODE(old.stat().st_mode)
+    original_uid, original_gid = old.stat().st_uid, old.stat().st_gid
+    old_name = c["Name"].lstrip("/")
+    running = [x["Id"] for x in others if x["State"]["Running"]] + [c["Id"]]
+    stopped = []
+    moved = changed = renamed = committed = False
+    try:
+        if active_watchers:
+            run("systemctl", "stop", *active_watchers)
+        require(not any(has_systemd and systemd_active(j) for j in jobs), "An updater job began during preflight")
+        for cid in running:
+            run("docker", "stop", "-t", "30", cid, timeout=90)
+            stopped.append(cid)
+        verify_identity(before, identity(old, dbfile))
+        run("tar", "--acls", "--xattrs", "--numeric-owner", "-cpf", recovery, "-C", old.parent, old.name, timeout=3600)
+        run("tar", "-tf", recovery, capture=True, timeout=3600)
+        print("Verified recovery archive:", recovery, flush=True)
+        if old != ROOT:
+            old.rename(ROOT)
+            moved = True
+        changed = True
+        os.chown(ROOT, 0, 0)
+        os.chmod(ROOT, 0o700)
+        atomic(ROOT / "compose.yaml", (json.dumps(candidate, indent=2) + "\n").encode())
+        atomic(ROOT / ".env", candidate_env((ROOT / ".env").read_text(), image).encode())
+        preview = model(ROOT, NAME, [ROOT / "compose.yaml"], ROOT / ".env")
+        require(set(preview["services"]) == {"app"}, "Candidate must contain exactly one application service")
+        app = preview["services"]["app"]
+        require(app["network_mode"] == "host" and app["container_name"] == NAME and not app.get("ports"),
+                "Candidate networking differs from contract")
+        require(app["image"] == image, "Candidate image changed")
+        for target, source in expected_mounts.items():
+            if target in ("/var/run/docker.sock", "/run/npm-improved/project"):
+                continue
+            require(any(v["target"] == target and v["source"] == replace_root(source, old)
+                        for v in app["volumes"]), "Persistent mount changed: " + target)
+        a = environment(resolved["services"]["app"])
+        b = environment(app)
+        require({k: replace_root(v, old) for k, v in a.items() if k not in INTERNAL_ENV} ==
+                {k: v for k, v in b.items() if k not in INTERNAL_ENV}, "Unrelated environment changed")
+        # Old Compose labels might match the new project; use a direct create
+        # with a temporary unique project name label? Never allow Compose to
+        # remove the retained old application. Docker rename alone is not enough.
+        if project == NAME:
+            # Docker Compose would recreate an app with the same project/service
+            # labels, deleting the only intact old container before verification.
+            raise RuntimeError("Same-project replacement requires the direct Docker create transition")
+        if old_name == NAME:
+            run("docker", "rename", c["Id"], NAME + "-legacy-" + c["Id"][:12])
+            renamed = True
+        run(*compose(ROOT, NAME, [ROOT / "compose.yaml"], ROOT / ".env", "up", "-d", "--no-build",
+                     "--pull", "never", "app"), timeout=180)
+        new = inspect(NAME)
+        require(new["Id"] != c["Id"] and labels(new).get(LABEL) == "self-contained-host", "Wrong replacement container")
+        health(new["Id"], VERSION, embedded=True)
+        verify_identity(before, identity(ROOT, dbfile))
+        committed = True
+        run("docker", "rm", c["Id"], *(x["Id"] for x in others))
+        if has_systemd:
+            run("systemctl", "disable", "--now", *watchers, check=False)
+            for name in watchers + jobs:
+                (Path("/etc/systemd/system") / name).unlink(missing_ok=True)
+            run("systemctl", "daemon-reload")
+        binroot = Path("/usr/local/libexec/npm-improved") / unit.rsplit("-", 1)[1]
+        if binroot.is_dir() and not binroot.is_symlink():
+            for file in ("update-handoff.sh", "host-update-dispatch.py", "host-update-maintenance.py", "compose.firewall.yaml"):
+                (binroot / file).unlink(missing_ok=True)
+            if not any(binroot.iterdir()):
+                binroot.rmdir()
+        for file in ("host-updater-ready.json", "host-updater-maintenance.json"):
+            (ROOT / "data" / file).unlink(missing_ok=True)
+        print("Transition complete: one NPMi container; embedded updater ready. Recovery archive:", recovery)
+    except BaseException:
+        if not committed:
+            print("Restoring the original application", file=sys.stderr, flush=True)
+            for cid in project_ids(NAME):
+                if cid not in ids:
+                    run("docker", "rm", "-f", cid)
+            if changed:
+                # Retain the failed replacement in a private temporary path.
+                # Never delete data before the original archive is restored.
+                failed = ROOT.with_name(".npmi-failed-" + str(os.getpid()))
+                ROOT.rename(failed)
+                run("tar", "--acls", "--xattrs", "--numeric-owner", "-xpf", recovery,
+                    "-C", old.parent, timeout=3600)
+                os.chown(old, original_uid, original_gid)
+                os.chmod(old, original_mode)
+                print("Failed replacement retained at:", failed, file=sys.stderr)
+            if renamed:
+                run("docker", "rename", c["Id"], old_name)
+            for cid in reversed(stopped):
+                run("docker", "start", cid)
+            if active_watchers:
+                run("systemctl", "start", *active_watchers)
+            health(c["Id"])
+        else:
+            print("Replacement is healthy; legacy cleanup requires completion.", file=sys.stderr)
+        raise
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--container", help="Existing NPMi container name or ID")
+    args = parser.parse_args()
+    lock = os.open("/run/lock/npm-improved-transition.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        migrate(args.container)
+    finally:
+        os.close(lock)
+
+if __name__ == "__main__":
+    main()
