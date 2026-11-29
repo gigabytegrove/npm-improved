@@ -825,19 +825,68 @@ Qualify the minimum approved privileges in actual runtime deployments for suppor
 
 ### Q-014 — Internal process supervision and failure recovery
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Integrated Go application supervision: the management application owns child process lifecycle.
+- B — Independent first-party Go supervisor: a small, separate first-party Go supervision process inside the same NPMi container manages independent Go Admin, NGINX and approved worker processes.
+- C — Established third-party process supervisor inside the application container.
+- D — Custom supervision architecture.
+
+Advice presented: option B provides better separation between the administrative and traffic-serving processes without additional containers or another project's service supervisor. Expected behavior: NGINX failure leaves administration accessible and triggers an independent recovery attempt; Admin failure leaves existing NGINX traffic operational while the supervisor restarts Admin; analytics worker failure does not interrupt proxy traffic or administration; invalid NGINX configuration preserves the working configuration and reports the failure; repeated failures trigger bounded recovery attempts and degraded status; container shutdown is graceful.
+
+#### Owner's verbatim answer
+
+> Q-014 — My decision: Independent first-party Go supervisor
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-056 | NPMi MUST implement its own independent first-party Go process supervisor inside the single application container. The management service and NGINX MUST be separate supervised service processes. The supervisor MUST NOT be integrated solely into the management application's lifecycle or replaced with a third-party service supervisor without explicit owner approval. | Source, build and runtime process-tree inspection establish first-party supervision, separate service lifecycles and one application container. |
+| DEP-057 | The supervisor MUST own internal service startup, orderly shutdown, signal forwarding, child-process reaping, service lifecycle monitoring and bounded restart/backoff behavior. It MUST correctly fulfill PID 1 responsibilities where it is the container's initial process. | Exercise container startup, termination signals, repeated service restart, child/orphan process handling and graceful shutdown; inspect process state and logs for leaks, zombies and restart loops. |
+| DEP-058 | Unexpected NGINX termination or inability to start MUST NOT by itself terminate, restart or disable the independent Admin service or cause a container-wide restart. The supervisor MUST support independent NGINX recovery attempts while truthful proxy status and direct administration remain available. | Terminate NGINX and inject persistent startup failure; observe uninterrupted authorized administration, actual process/container identities, independent recovery and accurate degraded status. |
+| DEP-059 | Unexpected Go Admin process termination MUST NOT by itself terminate or restart healthy NGINX or interrupt existing working proxy traffic. The supervisor MUST independently attempt to recover the Admin process, provided necessary dependencies remain available. | Terminate the Admin process during continuous HTTP/HTTPS and approved stream traffic; verify NGINX process continuity and traffic behavior, then verify Admin recovery. |
+| DEP-060 | Failure of an approved independent noncritical worker, including an analytics worker if implemented as such, MUST NOT by itself interrupt NGINX traffic or the independent Admin service. Failed features MUST be accurately identified rather than represented as healthy. | Inject worker termination and repeated worker failure; verify unaffected service continuity, bounded recovery and accurate worker/feature status. Worker inventory and implementation remain subject to later feature decisions. |
+| DEP-061 | NPMi MUST preserve the working proxy configuration when a proposed NGINX configuration fails validation or activation and report the failure. Process supervision MUST NOT convert a configuration failure into an unnecessary container-wide restart or replace a valid configuration with an invalid candidate. | Submit invalid configuration and inject activation failure; compare effective configuration, data state, process lifecycles and ongoing traffic. Detailed configuration transaction design remains OPEN. |
+| DEP-062 | Repeated service failures MUST use bounded recovery attempts and backoff, with truthful degraded status and actionable diagnostics. The supervisor MUST NOT indefinitely busy-loop, conceal service failures, or restart unaffected services solely because another process failed. | Force sustained service failure; observe retry behavior, CPU/resource use, logs and service-level health, and exercise the subsequently approved operator recovery procedure. Exact numeric limits remain OPEN. |
+| DEP-063 | Independent process supervision MUST comply with the previously approved selective privilege boundaries, single-container deployment, portable shared codebase and independent Admin requirements. The supervisor MUST NOT become an unrestricted privileged command execution interface or implicitly authorize additional host access. | Review process identities, effective permissions, supervisor control interfaces and authorization; test rejected unauthorized operations and qualify applicable environments. |
+
+#### Scope, restrictions and operational implications
+
+- The supervisor is an internal process lifecycle component, not a separate container, permanent updater sidecar or host service. No external process or additional deployment is approved here.
+- Options A and C are not the approved architecture. Do not substitute s6, supervisord, an integrated Admin-only supervisor or another third-party service supervision implementation without owner approval.
+- Exact binary packaging, supervisor interface, process identities, privilege delegation, startup dependency ordering, shutdown deadlines, restart counts, backoff intervals, health probes, operator controls, and persistent diagnostic retention are OPEN. Do not invent approved numeric limits.
+- An Admin outage may interrupt administration itself while that service recovers; DEP-059 concerns continuity of healthy existing traffic. An NGINX outage may interrupt proxied traffic while independent administration remains accessible. This does not promise uninterrupted operation during container, supervisor, kernel, host, network or shared dependency failure.
+- Invalid configuration handling requires a separate transactional configuration policy; supervision alone does not provide atomic database/configuration changes or prove successful NGINX reload.
+- A Docker healthcheck and internal component health are distinct. The later health policy must not cause a container restart solely because an independently recoverable component fails. External orchestrator behavior must be documented and qualified rather than assumed.
+- Replacing an immutable container image remains a separate lifecycle/permission decision. This approval does not authorize a Docker socket, privileged mode, host updater or temporary update container.
+- All prior requirements, including FND-006–008, FND-011, DEP-050–055 and platform qualification, remain binding.
+- No supervisor code, binary, deployment, or runtime test has been produced by recording this decision.
+
+#### Required verification
+
+Run fault-injection and sustained-traffic tests on the approved release platforms and applicable networking modes. Verify separate process identities and restart boundaries; induce NGINX crash/startup failure, Admin crash, independent worker failure, invalid configuration, repeated crashes, and container termination. Observe actual service reachability, request/stream outcomes, PID and container continuity, bounded resource use, process cleanup and truthful diagnostics. Test approved access and privilege boundaries. Report evidence separately for each failure domain; do not treat documentation approval or a successful compilation as runtime qualification.
+
+### Q-015 — Proxy configuration change and activation workflow
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should the single NPMi container supervise the independent Go Admin service, NGINX traffic engine and other approved internal application processes?
+How should operators save and activate changes to NGINX-managed proxy hosts, streams, redirects and other approved traffic configuration?
 
-- A — First-party Go supervision integrated into the management application. Go starts and supervises NGINX and approved child processes, handles shutdown and reaping responsibilities, and exposes actual service health. NGINX can be restarted independently; a proxy crash must not stop the Admin service. Simpler component count, but the management process is also responsible for supervision, and its own failure may affect the container/traffic engine.
-- B — Separate, small first-party Go supervisor within the same container, with independent Go Admin and NGINX service processes. The supervisor owns startup, shutdown, signal forwarding, child reaping, bounded restart/backoff and process lifecycle; neither ordinary management nor NGINX failure should by itself terminate the other service. Additional first-party process boundary and implementation responsibility, but stronger service lifecycle separation.
-- C — Established lightweight init/service supervisor (for example s6 or a suitable equivalent) inside the same container, with independent Go Admin and NGINX processes. Uses a third-party runtime component and requires explicit approval of its selection and configuration; may reduce first-party supervision code.
-- D — Another explicitly specified supervision model.
+- A — Validate and apply on each Save. Every successful save becomes the active configuration after validation and verified activation; a failed change leaves the previous known-good active state intact.
+- B — Draft and manually apply. Edits are saved as drafts, reviewed, and explicitly applied as a validated batch; no draft silently affects active traffic.
+- C — Support both, with immediate validated Save as the default and an optional explicit draft/batch workflow for coordinated changes. Both use the same transactional validation, activation and rollback mechanism; do not maintain two configuration engines.
+- D — Another explicitly specified configuration workflow.
 
-Advice only: B is recommended because it directly supports independent administration during NGINX failure, and allows NGINX traffic to continue when the management process itself fails, provided other dependencies remain available. It also keeps the supervisory component first-party and within the single-container architecture. A is simpler but couples the management process to container lifecycle; C leverages established supervision functionality but introduces another dependency. B requires careful PID 1 behavior, signal handling, process reaping, privilege separation, bounded restart policy and testing. No implementation, new binary, root privilege, restart interval or precise healthcheck policy is approved by this advice.
+All options are subject to the already approved requirement to preserve working configuration on validation/activation failure. None permits applying invalid NGINX configuration or claiming success based only on saving a database record.
 
-All options must satisfy FND-006–008 and DEP-050–055. Process supervision must not be confused with an updater that replaces the container image; the approved update handoff remains a separate decision. Container-wide, host, database and storage failure handling, recovery controls, exact restart/backoff policy and component health/readiness semantics remain OPEN.
+Advice only: C is recommended. Routine edits should be straightforward and immediately effective when successfully validated and activated; a draft/batch option is useful for coordinated changes across multiple hosts, listeners or related settings. A shared transaction mechanism avoids duplicated configuration pipelines. Drafts introduce additional state, conflict detection and UI responsibilities, so they must be clearly distinguished from live configuration. If the owner prefers less complexity, A is a valid simpler direction. No workflow, specific storage format, configuration renderer, locking strategy, rollback journal, cluster propagation policy, approval gate or activation test mechanism is approved by this advice.
 
-Acceptance criteria: pending explicit owner selection; later qualification must deliberately crash NGINX, the Admin service and approved workers as applicable, inspect process and container lifecycles, verify continued operation of unaffected services where required, test graceful shutdown/reaping and bounded failure recovery, and report actual degraded states rather than falsely declaring the application healthy.
+Acceptance criteria: pending explicit owner choice. The eventual workflow must validate candidate configuration before activation, verify actual activation, preserve the last known-good state on failure, distinguish desired and active configuration truthfully, and keep unaffected services operational. Detailed consistency, recovery and concurrency rules will be specified during subsequent Q&A.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
