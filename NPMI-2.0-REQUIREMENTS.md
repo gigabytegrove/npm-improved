@@ -967,17 +967,64 @@ Qualify every approved category and its applicable lifecycle operations with act
 
 ### Q-017 — HTTP/HTTPS proxy host configuration scope
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Familiar baseline configuration controls: domains, upstream scheme/address/port, WebSockets, certificate selection, Force SSL, access lists, custom locations, familiar security and caching controls.
+- B — Expanded native configuration controls: all of A plus structured upstream Host header, TLS/SNI and verification controls, request/response header manipulation, timeouts, body limits, buffering, upstream HTTP version and client-IP forwarding trust controls.
+- C — Minimal configuration controls; additional capabilities would require separate advanced configuration or explicit feature additions.
+- D — Custom configuration requirements.
+
+Advice presented: retain a simple ordinary host-creation workflow while exposing common production settings as validated structured controls in appropriate advanced areas. Avoid requiring raw NGINX directives for common tasks. The interactive UI concept and its example field values, tabs, toggles and layout were explicitly illustrative and not approved design or default values.
+
+#### Owner's verbatim answer
+
+> Q-017 — My decision: Expanded native configuration controls
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-016 | Proxy Hosts MUST support multiple domain names per host, configurable HTTP/HTTPS upstream scheme, hostname or IP address, and port. A straightforward baseline workflow MUST remain available without configuring every advanced option. | Create ordinary hosts and hosts with multiple names; verify actual forwarding to IPv4/IPv6 and DNS-named upstreams where applicable, hostname selection and input validation. |
+| PRX-017 | Proxy Hosts MUST provide native WebSocket support, certificate association, Force SSL (HTTP-to-HTTPS redirect), access-list association, custom locations, and familiar security and caching controls with documented actual behavior. These capabilities MUST NOT require users to write raw NGINX directives. | Verify real WebSocket upgrades and bidirectional messaging, selected certificate presentation, redirect behavior, access decisions, location routing and the subsequently approved caching/security policies. |
+| PRX-018 | Proxy Hosts MUST provide validated structured controls for the upstream Host header, TLS SNI and certificate/identity verification for HTTPS upstreams. The UI MUST distinguish the original request hostname, upstream hostname and explicitly configured override where supported. Verification settings MUST reflect actual upstream TLS behavior. | Exercise a virtual-host upstream, a TLS upstream requiring SNI, a valid matching certificate and invalid, untrusted or mismatched certificates; inspect actual upstream requests and verification outcomes. |
+| PRX-019 | Proxy Hosts MUST support structured request and response header manipulation. Validate names, values and operations, reject malformed or injection-prone input, and preserve the subsequently approved security and forwarding policies. | Observe actual upstream request and downstream response headers for approved add/set/remove operations; test malformed inputs, conflicting rules and attempts to override protected trust boundaries. Exact operations and reserved-header rules remain OPEN. |
+| PRX-020 | Proxy Hosts MUST expose configurable connection, read and send timeouts; request body-size limits; request and response buffering; and upstream HTTP protocol-version selection within qualified NGINX capabilities. | Use controlled upstream fixtures and requests to verify timeout behavior, body-size enforcement, streaming/buffering behavior and negotiated or observed upstream HTTP protocol version; reject invalid or unsupported settings. Exact units, limits, defaults and supported version choices remain OPEN. |
+| PRX-021 | Proxy Hosts MUST expose configurable client-IP forwarding behavior with an explicit trust policy. NPMi MUST distinguish a directly observed peer address from forwarded identity, MUST NOT blindly trust arbitrary client-supplied forwarding headers, and MUST represent limitations of the approved network modes accurately. | Test direct and trusted-proxy requests, spoofed forwarding headers, IPv4/IPv6, applicable host/bridge modes and actual upstream header values. Exact trust-chain algorithms and settings remain OPEN. |
+| PRX-022 | All approved common controls MUST be native, typed or otherwise structurally validated configuration fields with clear distinctions between inherited/default values and explicit overrides. Detailed controls MUST be organized so ordinary proxy host creation remains straightforward. No separate raw-directive editing requirement may be imposed for an approved structured control. | Inspect UI/API and validation; create a basic host without advanced configuration, then exercise structured overrides, reset behavior and invalid combinations. Specific layout, defaults and inheritance semantics remain OPEN. |
+| PRX-023 | Every approved structured control MUST use the common immediate validated Save and Apply pipeline and preserve last known-good configuration on failure. Success MUST reflect verified activation and actual supported behavior, not merely rendered directives or stored fields. | Exercise PRX-001–007 for representative individual and combined controls; inject validation and activation failures, verify working traffic and independent Admin availability. |
+| PRX-024 | The expanded proxy editor MUST preserve supported legacy proxy-host behavior during the later approved migration process and remain portable across approved deployment environments, subject only to explicit owner-approved exceptions. | Compare migrated behavior and configuration against representative source installations; execute feature tests on supported targets and document unresolved mappings rather than silently discarding legacy settings. |
+
+#### Scope, restrictions and operational implications
+
+- Option B includes the complete familiar baseline of option A. The minimal editor is not the approved scope.
+- Structured settings must reflect real NGINX capabilities; upstream TLS certificate verification is distinct from encryption and SNI. Client-IP forwarding is distinct from the immediate transport peer address.
+- The earlier interactive illustration does not approve defaults such as 10-second connection timeout, 60-second read/send timeouts, 100 MB body size, enabled WebSockets, security toggles, HTTP/2, buffering, or upstream HTTP version. Exact defaults and supported options require later decisions.
+- Custom-location matching, path rewriting, inheritance/override semantics, HSTS, client-side HTTP versions, certificate issuance/renewal, caching and security feature semantics, access lists, raw advanced configuration, load balancing/failover, and header trust handling remain OPEN.
+- The approved expanded scope does not authorize arbitrary raw NGINX configuration, new dependencies, an unbounded directive surface or a particular tab layout. No feature may be silently removed because it is not yet specified in detail.
+- No application code, NGINX configuration, runtime environment or release image has been modified or tested.
+
+#### Required verification
+
+Exercise each approved structured control with real HTTP/HTTPS upstream fixtures, including DNS and IP addressing, TLS hostname verification and SNI, WebSockets, redirects, access policy, header manipulation, forwarding trust, buffering, body-size enforcement and timeout behavior. Verify combinations and conflicts and the approved immediate Save and Apply workflow. Compare actual requests, responses and upstream behavior with effective configuration. Qualify applicable platforms and network modes; verify legacy mappings once approved. Record test results and limitations without treating a rendered directive as sufficient evidence.
+
+### Q-018 — Custom locations and path-based routing
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How extensive should the standard Proxy Host editor and its underlying HTTP/HTTPS proxy capabilities be?
+How extensive should the approved native Custom Locations capability be within an HTTP/HTTPS Proxy Host?
 
-- A — Familiar baseline: configurable domain names, upstream scheme/address/port, WebSocket support, HTTP-to-HTTPS redirect, certificate selection, access-list association, custom locations, and the familiar security/caching toggles where their actual behavior is documented and qualified. Advanced configuration is addressed separately.
-- B — Expanded structured controls in addition to A: configurable upstream Host header and TLS/SNI behavior, request/response header manipulation, connection/read/send timeouts, request body size limits, request/response buffering, upstream HTTP version, and configurable client-address forwarding with an explicit trust policy. Expose common options through validated fields rather than requiring manual NGINX directives. Keep ordinary host creation straightforward with defaults and put detailed options in an advanced area. Exact field defaults, validation, trust rules and per-location inheritance remain OPEN.
-- C — Minimal structured host editor with domain, upstream scheme/address/port and certificate selection; additional familiar and advanced capabilities would rely on separately approved raw configuration facilities or later explicit feature additions.
-- D — Another explicitly specified proxy host capability scope.
+- A — Familiar custom locations: validated literal path-prefix routing to separately configurable HTTP/HTTPS upstream scheme, address and port. Provide clear path-preservation or prefix-replacement behavior and inherit appropriate host settings. Advanced matching and overrides require separate approval.
+- B — Expanded structured path routing: all of A plus exact-path matching, optional regular-expression matching using qualified NGINX syntax, explicit preserve/strip/replace path behavior, and per-location overrides for relevant structured proxy controls (headers, timeouts, body limits, buffering, WebSockets, upstream TLS settings and access/security policy). Use host-level inheritance by default where applicable; explicitly validate routing precedence, ambiguous definitions, unsafe overrides and matching/rewrite interactions. No arbitrary raw directive input is implied.
+- C — Restricted custom locations: literal path prefixes routed to the host's existing upstream with limited path rewriting; no separately configurable location upstream or advanced per-location overrides. This would narrow familiar custom-location behavior and require explicit migration resolution.
+- D — Another explicitly specified location routing policy.
 
-Advice only: B is recommended because ordinary proxy hosts can stay easy to configure while common production requirements can be expressed using validated structured controls rather than raw NGINX snippets. This can reduce operator mistakes and improve configuration portability. It requires a clear distinction between default behavior and explicit overrides, safe client-address trust handling, and actual upstream TLS verification semantics. No raw NGINX configuration mechanism, arbitrary directive support, exact UI tabs, default values, new dependencies, or load-balancing design is approved by this advice. Detailed certificate management, custom-location behavior, caching, security filtering, advanced configuration, load balancing/failover, and access policies remain separate decisions.
+Advice only: B is recommended to give administrators useful native routing flexibility while avoiding raw NGINX configuration for common path-based routing and keeping the main host form simple. Exact and prefix matching cover most routine cases; regex should be optional, clearly labeled and validated, with predictable precedence and protection against abusive patterns. A location must not accidentally bypass inherited access restrictions merely because a new upstream is configured. Explicit, authorized security overrides need a separately approved policy. Exact matcher semantics, rewrite and query-string behavior, escaping/normalization, ordering, inheritance, upstream pool integration, and permitted security overrides remain OPEN. The approved immediate Save and Apply workflow applies to location changes. No regex dependency, raw directive syntax, fixed UI layout, defaults or implementation is approved by this advice.
 
-Acceptance criteria: pending explicit owner choice. Qualify actual HTTP/HTTPS forwarding and each approved structured control, including representative WebSocket connections, request/response behavior, invalid combinations, upstream TLS identity verification, source-header spoofing resistance and immediate validated Save and Apply. Do not claim feature coverage merely from rendered NGINX directives.
+Acceptance criteria: pending explicit owner choice; verify real routing for matching/nonmatching requests, overlapping paths, path and query-string preservation/rewrite, applicable overrides, invalid matching expressions and conflicts, security inheritance, and preservation of working configuration on failed activation. Test actual upstream requests rather than relying solely on generated configuration.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
