@@ -1172,16 +1172,59 @@ Exercise scheduled checks without customer traffic, configured timing and thresh
 
 ### Q-019B — Behavior when all upstreams are unhealthy
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A with customizable branded 503 pages.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Return HTTP 503 Service Unavailable until an eligible backend recovers; continue health checks and automatically restore traffic.
+- B — Attempt health-failed backends as a last resort while continuing health checks.
+- C — Custom outage behavior.
+
+Advice presented: return a predictable 503 response rather than attempt traffic to backends already classified as unhealthy. Continue checks and automatically restore eligible routing on recovery; keep unrelated proxy hosts and independent Admin operational. The owner additionally specified custom branded 503 pages.
+
+#### Owner's verbatim answer
+
+> Q-019B — My decision: Return 503 until a backend recovers
+> Additional binding requirements: 503 pages can be custom branded pages.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-049 | When active health checks determine that every backend in an affected HTTP/HTTPS upstream pool is unhealthy and no eligible backend remains, NPMi MUST return HTTP 503 Service Unavailable for new requests until eligible routing is restored. It MUST NOT intentionally send new traffic to health-excluded or administratively disabled backends as a last resort. | Fail every configured pool member, wait for the configured health thresholds and verified routing activation, then issue requests. Verify actual HTTP 503 responses and no new customer requests to excluded backends. Health probes are not customer requests. |
+| PRX-050 | Active checks MUST continue during total backend outage. When a backend satisfies the approved recovery threshold and is otherwise eligible under the operator configuration, NPMi MUST automatically restore traffic using the validated activation workflow, without manual Apply. | Recover an eligible backend and observe probes, threshold transition, actual routing restoration and UI/API status; verify a disabled backend is not automatically enabled. |
+| PRX-051 | The total-outage response MUST support custom branded 503 pages. NPMi MUST retain a usable built-in fallback page when no custom page has been configured. Custom branding MUST preserve the actual HTTP 503 status; it MUST NOT convert an outage into a successful HTTP 200 or require the failed upstream to render the response. | Configure a representative branded page, induce a total outage, inspect the returned status, body and branding, and repeat with no customization and with unavailable custom-page material. Verify that a functioning local fallback remains available. |
+| PRX-052 | Outage handling and branded page delivery MUST preserve valid effective NGINX configuration, unrelated healthy proxy traffic and independent Admin availability. Failures in page configuration or activation MUST preserve the last known-good configuration and be accurately reported. | Induce a pool-wide outage while exercising another host and the Admin UI; submit invalid page configuration and inject activation failure. Verify unaffected services and known-good preservation. |
+| PRX-053 | NPMi MUST distinguish complete upstream outage, health-check failure, effective routing activation failure and actual recovery in management status. It MUST NOT claim successful failover when no eligible backend exists or claim recovery solely because a probe succeeds. | Observe status during total failure, monitoring interruption, recovery threshold transitions and failed activation; compare status with actual client responses and request destinations. |
+
+#### Scope, restrictions and operational implications
+
+- Option A resolves PRX-048 for HTTP/HTTPS upstream pools. Option B is not approved. Continue PRX-032–047 and all previously approved requirements.
+- Custom branded 503 pages are explicitly approved functionality, not merely a suggestion. Exact customization method, global versus per-host scope, supported assets, template variables, page preview, access controls and storage format remain OPEN. Do not infer approval for arbitrary script execution, a full website builder, external asset dependencies or customization of every other HTTP status.
+- The built-in fallback is a practical requirement for the approved default 503 behavior and must not depend on the availability of an upstream application. Exact fallback design and branding remain subject to UI decisions.
+- This decision concerns new HTTP/HTTPS requests once the health-driven total-outage state is activated; it does not guarantee the survival of already established connections or replace normal upstream error handling before health thresholds are reached.
+- The exact behavior for single-upstream monitoring, TCP/UDP stream failure, Retry-After headers and unrelated HTTP errors remains OPEN. Do not apply HTTP 503 responses to arbitrary Layer 4 protocols.
+- No application code, error page, production routing configuration, release image, or runtime test has been changed or produced by recording this decision.
+
+#### Required verification
+
+Fail all members of a configured upstream pool and verify that new HTTP/HTTPS requests return 503 once the total-outage state is active, that health probes continue, and that excluded backends receive no new customer traffic. Test built-in and approved branded pages, fallback behavior and actual status codes. Recover an eligible member and verify automatic traffic restoration. Exercise activation failures, independent Admin and unrelated healthy traffic, including applicable host/bridge networking and supported environments. Record actual response, probe, routing and configuration evidence.
+
+### Q-020 — Custom error and default-site page branding
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-When active health checks determine that every backend in a proxy host's pool is unhealthy, how should NPMi handle new requests?
+How broadly should the approved custom-branded 503 page capability extend to NPMi-generated error and default-site pages?
 
-- A — Return HTTP 503 Service Unavailable while no eligible backend exists; continue active checks and automatically restore traffic when an eligible backend passes its recovery threshold. Keep other proxy hosts and independent administration unaffected. Use a straightforward unavailable response; custom error-page behavior is a separate decision.
-- B — Temporarily permit attempts to configured but health-failed backends when no eligible backend remains, while continuing health checks and clearly reporting the degraded state. Requests may succeed if the health check is misleading, but may also encounter failures or longer delays. Administratively disabled backends remain excluded.
-- C — Another explicitly specified all-backends-unhealthy policy.
+- A — Customizable 503 pages only, with the existing configurable Default Site and explicit 404 Hosts remaining separate capabilities. No shared custom-page library or broader error-page customization is included in this decision.
+- B — One simple reusable page customization facility for NPMi-generated 403, 404, 502, 503 and 504 responses and the Default Site. Provide built-in pages, basic branding fields (logo, title, message and colors), and optional upload of a self-contained static HTML page for advanced branding. Support global defaults and optional per-host selection/override where applicable. Preserve actual HTTP status codes, security policies, working local fallback pages and upstream responses by default; do not automatically intercept an application's own error pages. No general website builder or dynamic server-side template execution is included.
+- C — Another explicitly specified page-branding scope.
 
-Advice only: A is recommended because it is predictable and consistent with the approved automatic exclusion policy. It avoids sending new requests to backends already classified as unhealthy and avoids adding a second fallback policy merely for the total-outage case. B trades that predictability for a chance of serving traffic when probes are inaccurate. In either case the configuration must remain valid, the status must be truthful, and recovery must be automatic. No exact error-page design, Retry-After header, stream behavior, health check default values, or implementation mechanism is approved by this advice.
+Advice only: B is recommended because the owner already requires custom branded 503 pages and the existing feature inventory includes configurable Default Site behavior. A small shared branding facility avoids implementing separate editors for each status code and enables coherent customer-facing branding across common proxy-generated errors. A is the narrower alternative if branding is only needed for total upstream outage. Additional page types, editable fields, uploaded HTML, global/per-host selection and broader error customization are proposals, not approved by Q-019B alone. Any custom HTML mechanism must be designed with untrusted content and management-origin isolation in mind; exact validation, serving boundary, asset handling, error interception and page design remain OPEN. No separate service, website builder or external dependency is proposed.
 
-Acceptance criteria: pending explicit owner choice. Fail all members of a pool, verify actual new-request behavior, continued independent administration and unrelated traffic, valid configuration, correct degraded status and automatic recovery when a backend qualifies. No implementation is authorized.
+Acceptance criteria: pending owner choice. Verify supported pages, actual status codes, local fallback during upstream failure, intended global/per-host behavior, safe handling of custom content, and preservation of upstream application responses unless an explicitly approved override applies. Keep ordinary configuration straightforward under GOV-002. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
