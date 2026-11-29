@@ -432,7 +432,8 @@ func startupGate()error{
 	lock,err:=takeLock();if err!=nil{return err};defer lock.Close()
 	tx.Failure="Interrupted replacement recovered during container startup."
 	ops:=&runtimeOps{d:d,self:self,boot:true}
-	return recoverHandoff(ctx,ops,tx,self.ID)
+	if err:=recoverHandoff(ctx,ops,tx,self.ID);err!=nil{return err}
+	return markActivated()
 }
 func newTransactionFromRequest(c containerInfo,r updateRequest)(transaction,error){
 	var tx transaction

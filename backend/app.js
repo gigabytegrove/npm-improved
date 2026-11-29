@@ -8,11 +8,17 @@ import cors from "./lib/express/cors.js";
 import jwt from "./lib/express/jwt.js";
 import { debug, express as logger } from "./logger.js";
 import mainRoutes from "./routes/main.js";
+import { activationPending } from "./lib/update-activation.js";
 
 /**
  * App
  */
 const app = express();
+app.use((req, res, next) => {
+	if (!activationPending() || (req.method === "GET" && req.path === "/")) return next();
+	res.set("Retry-After", "2");
+	return res.status(503).json({ error: { code: 503, message: "Completing application replacement" } });
+});
 app.use(fileUpload());
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));

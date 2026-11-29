@@ -2,6 +2,7 @@ name: npm-improved
 
 services:
   app:
+    container_name: npm-improved
     image: ${NPM_IMAGE:-npm-improved:local}
     build:
       context: .
@@ -19,7 +20,7 @@ services:
       DB_SQLITE_FILE: /data/database.sqlite
       NPM_ADMIN_PORT: ${ADMIN_PORT:-81}
       NPM_DOCKER_NETWORK_MODE: host
-      NPM_HOST_PROJECT_DIR: ${NPM_HOST_PROJECT_DIR:-}
+      NPM_HOST_PROJECT_DIR: /opt/npm-improved
       NPM_NODE_HOSTNAME: ${NPM_NODE_HOSTNAME:-}
       NPM_HOST_LAN_IP: ${NPM_HOST_LAN_IP:-}
       NPM_DEPLOYMENT_MODE: ${NPM_DEPLOYMENT_MODE:-sqlite}
@@ -31,6 +32,8 @@ services:
       NPM_BACKUP_INTERVAL_HOURS: ${NPM_BACKUP_INTERVAL_HOURS:-24}
       NPM_BACKUP_RETENTION: ${NPM_BACKUP_RETENTION:-7}
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/npm-improved:/run/npm-improved/project
       - ./data:/data
       - ./letsencrypt:/etc/letsencrypt
       # Host identity, read-only: never use the Docker container hostname.

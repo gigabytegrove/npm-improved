@@ -8,6 +8,16 @@ COPY docker/firewall/main.go docker/firewall/main_test.go ./
 RUN CGO_ENABLED=0 go test main.go main_test.go \
     && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/npm-firewall-agent main.go
 
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS updater-builder
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+WORKDIR /src
+COPY docker/updater/*.go ./
+RUN GO111MODULE=off CGO_ENABLED=0 go test -v . && \
+    if [ "$TARGETARCH" = "arm" ]; then export GOARM="${TARGETVARIANT#v}"; fi && \
+    GO111MODULE=off CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w -X main.targetVariant=$TARGETVARIANT" -o /out/npm-improved-updater .
+
 # Security runtime: use the upstream NGINX Open Source build containing the
 # 2026-10-14 fixes (and subsequent 1.31.8 fixes). The inherited NPMi v1.4
 # image contains OpenResty; overlaying application files alone cannot fix it.
@@ -75,10 +85,11 @@ FROM ${BASE_IMAGE}
 # Fixed release baseline; do not use the preceding NPMi release as a base.
 COPY docker/rootfs/ /
 RUN rm -f /etc/nginx/conf.d/dev.conf /etc/nginx/conf.d/production.conf \
-    && apt-get update && apt-get install -y --no-install-recommends nftables procps \
+    && apt-get update && apt-get install -y --no-install-recommends nftables procps rsync \
     && rm -rf /var/lib/apt/lists/* \
     && chmod 0755 /etc/s6-overlay/s6-rc.d/firewall/run \
     && command -v nft
+COPY --from=updater-builder /out/npm-improved-updater /usr/local/bin/npm-improved-updater
 COPY --from=firewall-builder /out/npm-firewall-agent /usr/local/bin/npm-firewall-agent
 # The image's native privileged listener must be rebuilt with the same
 # patched Go standard library. Preserve the original bind capability.
@@ -144,4 +155,4 @@ LABEL org.opencontainers.image.title="NPM Improved" \
       org.opencontainers.image.revision="${BUILD_COMMIT}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.source="https://github.com/gigabytegrove/npm-improved" \
-      io.gigabytegrove.npmi.deployment="single-container-host"
+      io.gigabytegrove.npmi.deployment="self-contained-host"

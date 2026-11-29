@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { getDatabaseRuntime } from "../lib/config.js";
 import path from "node:path";
 import crypto from "node:crypto";
 import db from "../db.js";
@@ -17,9 +18,8 @@ import internalInstanceSync from "./instance-sync.js";
 
 const STATUS_FILE = "/data/update-status.json";
 const AUDIT_MARKER_FILE = "/data/update-audit-marker.json";
-const HOST_READY_FILE = "/data/host-updater-ready.json";
-const HOST_MAINTENANCE_FILE = "/data/host-updater-maintenance.json";
-const HOST_REQUEST_FILE = "/data/host-update-request.json";
+const EMBEDDED_READY_FILE = "/run/npm-improved/embedded-updater-ready.json";
+const EMBEDDED_REQUEST_FILE = "/data/embedded-update-request.json";
 const NPMX_IDENTITY_CHECKPOINT_FILE = "/data/npmx-update-identity-checkpoint.json";
 const NPMX_SECRET_FILE = "/data/cluster-secret";
 const OFFICIAL_IMAGE_PREFIX = "ghcr.io/gigabytegrove/npm-improved:";
@@ -103,41 +103,30 @@ const configuredMode = () => {
 
 const capabilities = () => {
 	const projectDir = (process.env.NPM_HOST_PROJECT_DIR || "").trim();
-	const ready = readJsonFile(HOST_READY_FILE, null);
-	const hostReady = ready?.mode === "native-host-service" && ready.project_dir === projectDir && projectDir !== "";
-	const maintenance = readJsonFile(HOST_MAINTENANCE_FILE, null);
-	const maintained = ready?.maintenance === "automatic" && Number(ready?.protocol) >= 1;
-	const prereleaseSupported = hostReady && Number(ready?.protocol) >= 2;
-	const maintenanceRetry = maintenance?.status === "failed";
-	const maintenanceTimeout = /timed out|timeout|time limit/i.test(String(maintenance?.error || ""));
-	const maintenanceSummary = maintenanceRetry
-		? maintenanceTimeout
-			? "A routine host updater refresh took longer than expected. NPM Improved remains online; the scheduled maintenance task will retry."
-			: "A routine host updater refresh could not complete. NPM Improved remains online; maintenance will retry automatically."
-		: null;
-
+	const ready = readJsonFile(EMBEDDED_READY_FILE, null);
+	const age = Date.now() - Date.parse(ready?.checkedAt || "");
+	const available = ready?.mode === "embedded" && ready.ready === true &&
+		ready.project_dir === projectDir && projectDir === "/opt/npm-improved" &&
+		Number.isFinite(age) && age >= 0 && age < 15000;
+	const sqlite = getDatabaseRuntime().engine === "sqlite";
 	return {
-		enabled: hostReady,
-		docker_socket_available: false,
-		host_project_configured: projectDir !== "",
+		enabled: available && sqlite,
+		docker_socket_available: fs.existsSync("/var/run/docker.sock"),
+		host_project_configured: projectDir === "/opt/npm-improved",
 		host_project_dir: projectDir || null,
 		deployment_mode: configuredMode(),
 		helper_image: null,
-		handoff_source: "native-host-service",
-		host_service_installed: hostReady,
-		host_updater_version: hostReady ? (ready?.component_version || "legacy") : null,
-		host_updater_automatic_maintenance: hostReady && maintained,
-		host_updater_prerelease_support: prereleaseSupported,
-		host_updater_maintenance_state: maintenanceRetry ? "retry_scheduled" : "current",
-		host_updater_maintenance_summary: maintenanceSummary,
-		// Keep the legacy property for older clients, but never expose command
-		// arguments, temporary paths, subprocess tracebacks, or raw timeouts.
-		host_updater_maintenance_error: maintenanceSummary,
-		reason: projectDir === ""
-			? "The installed deployment is missing NPM_HOST_PROJECT_DIR. Use the supported NPMi installer to configure native updates."
-			: !hostReady
-				? "This deployment was not bootstrapped by the NPMi host installer. Run the supported host installer once; routine app and host-updater updates are automatic afterward."
-				: null,
+		handoff_source: "embedded",
+		embedded_updater_ready: available,
+		host_service_installed: false,
+		host_updater_version: null,
+		host_updater_automatic_maintenance: false,
+		host_updater_prerelease_support: available && sqlite,
+		host_updater_maintenance_state: "current",
+		host_updater_maintenance_summary: null,
+		host_updater_maintenance_error: null,
+		reason: !sqlite ? "Embedded rollback for this database engine is not qualified." :
+			available ? null : ready?.reason || "The embedded updater is not ready.",
 	};
 };
 
@@ -257,15 +246,15 @@ const verifyCurrentPassword = async (access, password) => {
 };
 
 /**
- * systemd.path watches this queue on the Docker host and performs Compose
- * actions directly. No helper container or Docker Hub dependency.
+ * The embedded updater consumes this authenticated request inside the app.
+ * It owns the Docker replacement transaction and recovery journal.
  */
 const launchHandoff = async ({ action, targetImage, sourceVersion, targetVersion, initiatedBy, channel = "stable", reinstall = false }) => {
 	const caps = capabilities();
 	if (!caps.enabled) {
-		throw new errs.ValidationError(caps.reason || "The native host updater is unavailable.");
+		throw new errs.ValidationError(caps.reason || "The embedded updater is unavailable.");
 	}
-	if (fs.existsSync(HOST_REQUEST_FILE)) {
+	if (fs.existsSync(EMBEDDED_REQUEST_FILE)) {
 		throw new errs.ValidationError("A native host update request is already queued.");
 	}
 	const request = {
@@ -273,16 +262,17 @@ const launchHandoff = async ({ action, targetImage, sourceVersion, targetVersion
 		action,
 		target_image: targetImage || "",
 		mode: caps.deployment_mode,
-		source_version: sourceVersion || "unknown",
-		target_version: targetVersion || "unknown",
+		source_version: parseReleaseVersion(sourceVersion)?.tag || "",
+		target_version: parseReleaseVersion(targetVersion)?.tag || "",
+		database_engine: getDatabaseRuntime().engine,
 		channel,
 		initiated_by: String(initiatedBy || ""),
 		reinstall: Boolean(reinstall),
 	};
-	// The host updater must never start without a durable local identity checkpoint.
+	// The embedded updater must never start without a durable local identity checkpoint.
 	await recordClusterIdentityCheckpoint();
-	writeJsonFile(HOST_REQUEST_FILE, request);
-	return { handoff_source: "native-host-service", queued: true };
+	writeJsonFile(EMBEDDED_REQUEST_FILE, request);
+	return { handoff_source: "embedded", queued: true };
 };
 
 const startReleaseOperation = async (access, release, password, { reinstall = false } = {}) => {
@@ -320,18 +310,6 @@ const startReleaseOperation = async (access, release, password, { reinstall = fa
 		throw new errs.ValidationError("Reinstall cannot downgrade this installation. Use the supported rollback process instead.");
 	}
 
-	// Older host-updater programs cannot retain an immutable rollback image or
-	// safely refresh their own scripts for a reused tag. Fail closed until the
-	// host's verified updater bundle matches the release being reapplied.
-	if (reinstall) {
-		const caps = capabilities();
-		const releaseVersion = release.latest.slice(1);
-		if (!caps.host_updater_automatic_maintenance || caps.host_updater_version !== releaseVersion) {
-			throw new errs.ValidationError(
-				`Reinstall requires the verified native host updater for ${release.latest}. Upgrade or refresh the host updater before reinstalling.`,
-			);
-		}
-	}
 
 	const sourceVersion = release.current;
 	const targetVersion = release.latest;
@@ -394,7 +372,7 @@ const startReleaseOperation = async (access, release, password, { reinstall = fa
 
 // A one-time, mutually authenticated NPMX reconnect is initiated by an
 // administrator on each node. Once both parties have paired, align an older
-// local node through the SAME verified native host updater used by the UI.
+// local node through the SAME verified embedded updater used by the UI.
 // Untrusted peer input cannot select arbitrary images, registries or scripts.
 const alignPairedNodeVersion = async (peerVersion) => {
 	const current = parseReleaseVersion(process.env.NPM_BUILD_VERSION);
@@ -405,10 +383,10 @@ const alignPairedNodeVersion = async (peerVersion) => {
 	const alignment = npmxVersionAlignment(current.tag, target.tag);
 	if (!alignment.valid || alignment.older !== "local") return { queued: false, alreadyCurrent: true, version: current.tag };
 	const caps = capabilities();
-	if (!caps.enabled) return { queued: false, reason: caps.reason || "Native updater is unavailable" };
+	if (!caps.enabled) return { queued: false, reason: caps.reason || "Embedded updater is unavailable" };
 	const channel = target.stage === "beta" ? "beta" : target.stage ? "alpha" : "stable";
 	if (channel !== "stable" && !caps.host_updater_prerelease_support) {
-		return { queued: false, reason: "The node's native host updater does not support prerelease channels" };
+		return { queued: false, reason: "The node's embedded updater does not support prerelease channels" };
 	}
 	// Fetch the EXACT public release requested by the newer paired node.
 	// Never use a user-supplied image reference or a floating GitHub tag.
@@ -466,7 +444,7 @@ const alignPairedNodeVersion = async (peerVersion) => {
 		return { queued: true, targetVersion: target.tag };
 	} catch (err) {
 		writeJsonFile(STATUS_FILE, prior);
-		return { queued: false, reason: "Native updater refused the paired upgrade: " + (err.message || String(err)) };
+		return { queued: false, reason: "Embedded updater refused the paired upgrade: " + (err.message || String(err)) };
 	}
 };
 

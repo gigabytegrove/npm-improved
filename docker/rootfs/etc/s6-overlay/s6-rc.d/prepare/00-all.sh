@@ -13,6 +13,8 @@ if [ "$DEBUG" = "true" ]; then
 	set -x
 fi
 
+/usr/local/bin/npm-improved-updater --startup-gate
+
 . /etc/s6-overlay/s6-rc.d/prepare/10-usergroup.sh
 . /etc/s6-overlay/s6-rc.d/prepare/20-paths.sh
 . /etc/s6-overlay/s6-rc.d/prepare/25-protection.sh

@@ -34,6 +34,7 @@ type transaction struct {
 	TargetVersion string `json:"target_version"`
 	Action string `json:"action"`
 	SnapshotReady bool `json:"snapshot_ready"`
+	Restored bool `json:"restored,omitempty"`
 	QuiesceStarted bool `json:"quiesce_started"`
 	CandidateMayExist bool `json:"candidate_may_exist"`
 	Failure string `json:"failure,omitempty"`
@@ -126,10 +127,12 @@ func rollbackHandoff(ctx context.Context, ops handoffOperations, tx *transaction
 	if tx.Phase == phaseCommitted { return errors.New("cannot roll back a committed handoff") }
 	if err := savePhase(ops, tx, phaseRollback); err != nil { return err }
 	// Stop and remove only the incoming instance before touching live files.
-	if tx.CandidateMayExist {
+	if tx.CandidateMayExist && !tx.Restored {
 		if err := ops.RemoveIncoming(ctx, *tx); err != nil { return err }
 		if !tx.SnapshotReady { return errors.New("candidate exists without a verified recovery snapshot") }
 		if err := ops.RestoreSnapshot(ctx, *tx); err != nil { return err }
+		tx.Restored = true
+		if err := ops.Save(*tx); err != nil { return err }
 	}
 	if tx.QuiesceStarted {
 		if err := ops.ResumeOutgoing(ctx, *tx); err != nil { return err }

@@ -387,19 +387,12 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 	exit 0
 fi
 
-# A supported NPM Improved deployment MUST provision the native host
-# updater before starting the app. Do not silently ship broken UI updates.
-# No helper container is ever created.
-mkdir -p "$ROOT_DIR/data"
-if [ "$(id -u)" -eq 0 ]; then
-  "$ROOT_DIR/scripts/install-host-updater" "$ROOT_DIR"
-elif command -v sudo >/dev/null 2>&1; then
-  sudo "$ROOT_DIR/scripts/install-host-updater" "$ROOT_DIR"
-else
-  echo "ERROR: Cannot install the native host updater without root privileges." >&2
-  echo "Use sudo to run this installer. No updater container is used." >&2
+# The updater is supervised inside the application. Do not install host units.
+if [ "$ROOT_DIR" != "/opt/npm-improved" ]; then
+  echo "ERROR: Install NPM Improved in /opt/npm-improved." >&2
   exit 1
 fi
+mkdir -p "$ROOT_DIR/data"
 
 echo
 if [ "$CLEAN_BUILD" -eq 1 ]; then

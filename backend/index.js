@@ -15,6 +15,7 @@ import { global as logger } from "./logger.js";
 import { migrateUp } from "./migrate.js";
 import { getCompiledSchema } from "./schema/index.js";
 import setup from "./setup.js";
+import { afterActivation } from "./lib/update-activation.js";
 
 const IP_RANGES_FETCH_ENABLED = process.env.IP_RANGES_FETCH_ENABLED !== "false";
 
@@ -51,6 +52,7 @@ async function appStart() {
 			});
 		})
 		.then(() => {
+			afterActivation(() => {
 			internalCertificate.initTimer();
 			try { initializeNodeBlocking(); }
 			catch (err) { logger.error(`Analytics blocking activation failed: ${err.message}`); }
@@ -63,13 +65,14 @@ async function appStart() {
 			internalIpRanges.initTimer();
 			internalInstanceSync.initTimer();
 			internalDatabaseManager.initWatcher();
+			});
 
 			const server = app.listen(3000, process.env.NPM_DOCKER_NETWORK_MODE === "host" ? "127.0.0.1" : "0.0.0.0", () => {
 				logger.info(`Backend PID ${process.pid} listening on port 3000 ...`);
 				// Upgrade persisted configs only after the management API is ready.
 				// Each changed file is validated and restored automatically on
 				// failure; existing certificate and proxy traffic remains intact.
-				setTimeout(() => {
+				afterActivation(() => setTimeout(() => {
 					// First quarantine orphaned Nginx configs, then refresh active
 					// hosts. A deleted host must never intercept a valid host's
 					// Let's Encrypt HTTP-01 challenge again.
@@ -82,7 +85,7 @@ async function appStart() {
 					})().catch((err) => {
 						logger.error(`Nginx startup reconciliation failed: ${err instanceof Error ? err.message : String(err)}`);
 					});
-				}, 2000).unref?.();
+				}, 2000).unref?.());
 
 				process.on("SIGTERM", () => {
 					logger.info(`PID ${process.pid} received SIGTERM`);
