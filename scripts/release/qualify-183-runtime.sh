@@ -279,7 +279,9 @@ done
 reset_lab
 EXPECTED_CONTAINERS=1
 docker cp "$SOURCE/scripts/transition-to-embedded.py" "$LAB:/tmp/transition.py"
-for oldversion in v1.4.0 v1.8.2; do
+for fixture in v1.4.0:sqlite v1.8.2:sqlite v1.4.0:mysql v1.4.0:postgres v1.8.2:external-mysql v1.8.2:external-postgres; do
+    oldversion="${fixture%:*}"
+    mode="${fixture#*:}"
     case "$oldversion" in
       v1.4.0)
         revision=4b27df377aab097fef84cf1c32f609c475249b77
@@ -291,6 +293,13 @@ for oldversion in v1.4.0 v1.8.2; do
         composefile=deploy/compose.yaml ;;
     esac
     reset_lab
+    EXPECTED_CONTAINERS=1
+    if [[ "$mode" == mysql || "$mode" == postgres ]]; then
+        EXPECTED_CONTAINERS=2
+        composefile="compose.$mode.yaml"
+    elif [[ "$mode" == external-* ]]; then
+        EXPECTED_CONTAINERS=2
+    fi
     oldarchive="$WORK/npm-improved-$oldversion-linux-amd64.tar.gz"
     if [[ ! -f "$oldarchive" ]]; then
         curl -fL --retry 3 "https://github.com/gigabytegrove/npm-improved/releases/download/$oldversion/$(basename "$oldarchive")" -o "$oldarchive"
@@ -303,11 +312,43 @@ for oldversion in v1.4.0 v1.8.2; do
     L mkdir -p "$legacy/data" "$legacy/letsencrypt"
     git -C "$SOURCE" show "$revision:$composefile" > "$WORK/lab/legacy-compose.yaml"
     docker cp "$WORK/lab/legacy-compose.yaml" "$LAB:$legacy/compose.yaml"
+    DBPASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
     printf '%s\n' "NPM_IMAGE=$oldimage" "NPM_HOST_PROJECT_DIR=$legacy" 'ADMIN_PORT=81' 'DISABLE_IPV6=true' \
-      'INITIAL_ADMIN_EMAIL=qualification@example.test' "INITIAL_ADMIN_PASSWORD=$PASSWORD" |
+      'INITIAL_ADMIN_EMAIL=qualification@example.test' "INITIAL_ADMIN_PASSWORD=$PASSWORD" \
+      "MYSQL_PASSWORD=$DBPASSWORD" "MYSQL_ROOT_PASSWORD=$DBPASSWORD" "POSTGRES_PASSWORD=$DBPASSWORD" |
         docker exec -i "$LAB" sh -c "umask 077; cat > $legacy/.env"
-    D compose --project-directory "$legacy" -p npmi-legacy --env-file "$legacy/.env" \
-        -f "$legacy/compose.yaml" up -d --no-build --pull never --wait --wait-timeout 300
+    LEGACY_COMPOSE=(--project-directory "$legacy" -p npmi-legacy --env-file "$legacy/.env" -f "$legacy/compose.yaml")
+    if [[ "$mode" == external-* ]]; then
+        # Existing external database, outside the application's Compose project.
+        if [[ "$mode" == external-mysql ]]; then
+            D run -d --name npmi-external-db --network host \
+                -e MARIADB_DATABASE=npm -e MARIADB_USER=npm \
+                -e "MARIADB_PASSWORD=$DBPASSWORD" -e "MARIADB_ROOT_PASSWORD=$DBPASSWORD" \
+                --health-cmd 'healthcheck.sh --connect --innodb_initialized' mariadb:11 >/dev/null
+        else
+            D run -d --name npmi-external-db --network host \
+                -e POSTGRES_DB=npm -e POSTGRES_USER=npm -e "POSTGRES_PASSWORD=$DBPASSWORD" \
+                --health-cmd 'pg_isready -U npm -d npm' postgres:17 >/dev/null
+        fi
+        healthy=0
+        for ((n=0;n<120;n++)); do
+            if [[ $(D inspect -f '{{.State.Health.Status}}' npmi-external-db) == healthy ]]; then healthy=1; break; fi
+            sleep 2
+        done
+        (( healthy ))
+        D compose "${LEGACY_COMPOSE[@]}" config --format json |
+            docker exec -i "$LAB" python3 -c '
+import json,sys,os
+from pathlib import Path
+p=Path(sys.argv[1]); mode=sys.argv[2]
+doc=json.load(sys.stdin)
+secret=next(s.split("=",1)[1] for s in (p.parent/".env").read_text().splitlines() if s.startswith("MYSQL_PASSWORD="))
+prefix="DB_MYSQL_" if mode=="external-mysql" else "DB_POSTGRES_"
+doc["services"]["app"]["environment"].update({prefix+"HOST":"127.0.0.1",prefix+"NAME":"npm",prefix+"USER":"npm",prefix+"PASSWORD":secret,prefix+"PORT":"3306" if mode=="external-mysql" else "5432"})
+p.write_text(json.dumps(doc));os.chmod(p,0o600)
+' "$legacy/compose.yaml" "$mode"
+    fi
+    D compose "${LEGACY_COMPOSE[@]}" up -d --no-build --pull never --wait --wait-timeout 300
     oldid=$(D ps -q --filter label=com.docker.compose.project=npmi-legacy --filter label=com.docker.compose.service=app)
     [[ -n "$oldid" ]]
     # Simulate the abandoned legacy request that previously blocked migration.
@@ -326,8 +367,8 @@ m.migrate(sys.argv[1])
     [[ $(L test ! -e /opt/npm-improved/data/host-update-request.json && echo yes) == yes ]]
     [[ $(L test ! -e "$legacy" && echo yes) == yes ]]
     TOKEN=$(login)
-    echo "PASS: $oldversion legacy data, authentication, canonical path and stale updater transition"
+    echo "PASS: $fixture legacy data, database, authentication, canonical path and stale updater transition"
 done
 
 PASSED=1
-echo 'NPMI 1.8.3 AMD64 RUNTIME QUALIFICATION PASSED (SQLite, MySQL/MariaDB, PostgreSQL, legacy v1.4.0/v1.8.2)'
+echo 'NPMI 1.8.3 AMD64 RUNTIME QUALIFICATION PASSED (SQLite, MySQL/MariaDB, PostgreSQL and six legacy deployment fixtures)'

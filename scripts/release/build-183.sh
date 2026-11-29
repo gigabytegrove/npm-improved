@@ -187,12 +187,12 @@ for arch in amd64 arm64; do
   npmi_qualify_oci "$BUILDER" "$arch" "$WORK/candidate-oci" release "$WORK" "${TAG#v}"
 done
 # These are local artifacts, not a GitHub or registry release. Keep the
-# published stable version unchanged while outstanding architectures and the
-# full host-network replacement/legacy migration are being qualified.
+# published stable version unchanged until the AMD64 and ARM64 release
+# gates are satisfied. 32-bit architectures are deferred.
 install -m 0755 scripts/transition-to-embedded.py "$WORK/dist/npm-improved-$TAG-transition.py"
 install -m 0644 "$WORK/certbot/requirements.txt" "$WORK/dist/npm-improved-$TAG-certbot-requirements.txt"
 (cd "$WORK/dist"; sha256sum npm-improved-"$TAG"-*.tar.gz npm-improved-"$TAG"-transition.py npm-improved-"$TAG"-certbot-requirements.txt >"npm-improved-$TAG-SHA256SUMS.txt"; sha256sum -c "npm-improved-$TAG-SHA256SUMS.txt")
 bash "$TOOLS/scripts/release/qualify-183-runtime.sh" "$WORK"
 printf '\nLOCAL BUILD AND AMD64 RUNTIME QUALIFICATION COMPLETE (AMD64 and ARM64 images only). No release published.\n'
 printf 'SOURCE=%s\nWORK=%s\n' "$PIN" "$WORK"
-printf 'Remaining before publication: version-to-version release download, external/bundled legacy database transitions, native ARM64 runtime and actual systemd cleanup qualification. 32-bit platforms deferred by maintainer.\n'
+printf 'Remaining before publication: version-to-version release download, native ARM64 runtime and actual systemd cleanup qualification. 32-bit platforms deferred by maintainer.\n'

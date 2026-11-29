@@ -273,19 +273,11 @@ def external_identity(root, probe):
     return probe["counts"], probe["identity"], hashlib.sha256(secret.read_bytes()).hexdigest() if secret.exists() else None
 
 def database_filename(c, root, resolved_filename=None):
-    env = environment({"environment": c["Config"]["Env"]})
-    runtime = root / "data/database-config.json"
-    if runtime.exists():
-        check_regular(runtime)
-        db = json.loads(runtime.read_text())
-        require(db.get("version") == 1 and db.get("engine") == "sqlite",
-                "External database migration requires qualified database recovery")
-        filename = db.get("sqlite", {}).get("filename", "/data/database.sqlite")
-    else:
-        require(not any(env.get(k) for k in ("DB_MYSQL_HOST", "DB_POSTGRES_HOST")),
-                "External database migration requires qualified database recovery")
-        filename = env.get("DB_SQLITE_FILE") or "/data/database.sqlite"
-    p = Path(resolved_filename or filename)
+    # The caller has queried the running backend's actual configuration.
+    # Do not second-guess a runtime selection with conflicting environment.
+    require(isinstance(resolved_filename, str) and resolved_filename,
+            "Could not resolve the active SQLite database filename")
+    p = Path(resolved_filename)
     require(p.is_absolute() and p.is_relative_to("/data") and ".." not in p.parts,
             "Database must reside inside the preserved data mount")
     name = p.relative_to("/data")
@@ -706,6 +698,8 @@ def migrate(selected):
             for name in watchers + jobs:
                 (Path("/etc/systemd/system") / name).unlink(missing_ok=True)
             run("systemctl", "daemon-reload")
+            require(not any(systemd_active(w) for w in watchers + jobs),
+                    "Legacy host updater still active; cleanup not complete")
         binroot = Path("/usr/local/libexec/npm-improved") / unit.rsplit("-", 1)[1]
         if binroot.is_dir() and not binroot.is_symlink():
             for file in ("update-handoff.sh", "host-update-dispatch.py", "host-update-maintenance.py", "compose.firewall.yaml"):
