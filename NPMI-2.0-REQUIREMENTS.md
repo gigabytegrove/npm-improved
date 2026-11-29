@@ -32,6 +32,16 @@ Each decision entry must include:
 
 An explicit selection of a clearly stated option approves only that option and its stated scope, not adjacent recommendations. Silence, default selections, ambiguous replies, assistant advice, prior assistant-generated plans, historical code behavior, technical convenience, and passing tests are never approval. Do not proceed with an implementation choice that lacks authorization when it affects an approved requirement or product/architecture decision. The owner is the final decision authority. This approval rule takes precedence over any conflicting inherited documentation or planning assumptions.
 
+### Practical scope and simplicity — GOV-002 (APPROVED, mandatory)
+
+Owner's explicit instruction in Q-018, 2026-11-29:
+
+> remember, we're not trying to overengineer the shit out of this project. SOME enterprise functionality. Not ALL enterprise.
+
+NPMi MUST remain a practical reverse proxy management application with selected enterprise capabilities, rather than an attempt to implement every enterprise feature. Prefer the simplest complete, maintainable design that satisfies the approved requirements and makes ordinary administration straightforward. Do not propose or introduce additional services, abstraction layers, configuration workflows, duplicated controls, or advanced capabilities merely because they are technically possible. Any proposal to expand scope must identify the concrete operator benefit, complexity cost, and simpler alternative, with explicit owner approval required. Preserve all previously approved features and reliability, security, portability, accessibility, and data-protection obligations; simplicity is not authorization to remove existing or approved capabilities, skip qualification, or introduce unsafe shortcuts. Where an existing capability's status is unclear, resolve it explicitly rather than assuming it is required or excluded.
+
+Acceptance evidence: requirement and architecture reviews demonstrate traceability of added complexity to approved functionality or necessary engineering safeguards; ordinary workflows require no unnecessary steps; unapproved enterprise expansions are absent; existing approved requirements and acceptance tests remain intact. No new numerical complexity threshold or blanket rejection of enterprise features is implied.
+
 ## Existing explicit constraints (carried forward; implementation details still subject to Q&A)
 
 | ID | Requirement |
@@ -1014,17 +1024,62 @@ Exercise each approved structured control with real HTTP/HTTPS upstream fixtures
 
 ### Q-018 — Custom locations and path-based routing
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A; project-wide simplicity instruction recorded in GOV-002.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Familiar custom location functionality: validated literal path-prefix routing to separately configurable HTTP/HTTPS upstream scheme, address and port, with clear path preservation or prefix replacement and appropriate host-level inheritance.
+- B — Expanded native path routing and per-location configuration: all of A plus exact and regular-expression matching, expanded rewriting and per-location overrides for relevant structured proxy and security controls.
+- C — Restricted path routing functionality: route literal prefixes to the existing host upstream with limited rewriting.
+- D — Custom location requirements.
+
+Advice presented: option B would expose more advanced routing and per-location controls natively. The owner selected A instead, explicitly directing the project not to be overengineered. Option B is not approved.
+
+#### Owner's verbatim answer
+
+> Q-018 — My decision: Familiar custom location functionality
+> Additional binding requirements: remember, we're not trying to overengineer the shit out of this project. SOME enterprise functionality. Not ALL enterprise.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-025 | Custom Locations MUST provide familiar literal path-prefix routing within an HTTP/HTTPS Proxy Host, using validated location paths. Multiple locations MUST be configurable on a host and actual routing MUST be predictable. | Create several distinct and overlapping prefix routes; issue matching and nonmatching requests; verify observed routing and rejection of conflicting or invalid definitions. |
+| PRX-026 | Each custom location MUST support its own configurable HTTP/HTTPS upstream scheme, address and port, distinct from the main host upstream. | Route different paths under one hostname to different upstream fixtures; verify actual HTTP/HTTPS forwarding and behavior of the main host for unmatched paths. |
+| PRX-027 | Custom Locations MUST provide clear, familiar path-preservation or prefix-replacement behavior. The operator MUST be able to understand the path sent to the upstream without composing raw NGINX directives for this baseline functionality. | Verify upstream request paths and query-string behavior for supported path options, including boundary and malformed input cases. Exact normalization and rewrite semantics remain OPEN. |
+| PRX-028 | Custom Locations MUST inherit appropriate parent host settings and MUST NOT inadvertently bypass parent access or security restrictions. Preserve the applicable structured host controls approved in Q-017 without requiring an entire duplicate advanced editor for each location. | Test inherited access restrictions, applicable host controls and requests to both main and location-specific upstreams; verify unauthorized requests cannot use a custom location to bypass host policy. Exact inheritance mapping remains OPEN. |
+| PRX-029 | Custom location changes MUST use the existing immediate validated Save and Apply workflow and common configuration engine, with working configuration preserved on failure. | Create, edit and remove custom locations; exercise invalid paths, conflicts, failed activation and independent Admin availability under PRX-001–007. |
+| PRX-030 | The native location feature MUST remain within the approved familiar scope. Do not add a generalized routing-policy editor, native regex/exact-match mode, extensive per-location advanced override system or other enterprise routing extensions from option B without explicit owner approval. Apply GOV-002 to future feature proposals. | Review UI, API, implementation scope and feature traceability; verify straightforward creation and editing of familiar locations and absence of unapproved scope expansion. |
+| PRX-031 | Preserve supported legacy custom-location configurations and behavior during the approved migration workflow. Any legacy behavior outside the approved native editor scope MUST be explicitly resolved rather than silently dropped or used as authorization for automatic scope expansion. | Compare representative migrated location behavior with legacy behavior; document unsupported mappings and obtain explicit owner resolution. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved; option B is not approved, and the restricted option C is not approved.
+- GOV-002 applies to the entire project, not only Custom Locations. Keep selected practical enterprise features; do not expand toward comprehensive enterprise feature parity. Already approved functionality remains binding.
+- A familiar native location editor is not a decision about whether advanced raw NGINX snippets will be supported separately. Do not infer permission for regex or arbitrary directives from this decision.
+- Exact prefix matching precedence, path and query-string normalization, inheritance mapping, upstream TLS settings and integration with later approved upstream pool functionality remain OPEN only where necessary to specify the approved feature. Avoid unnecessary additional operator choices.
+- No code, proxy configuration, deployment or runtime test has been produced by recording this decision.
+
+#### Required verification
+
+Test real HTTP/HTTPS requests against distinct main and custom-location upstreams, including overlapping prefixes, matching/nonmatching paths, supported path preservation/replacement, inherited security and invalid configuration. Verify actual activation and known-good preservation on failure, legacy behavior when the migration contract is approved, and absence of unapproved native routing extensions. Review the practical simplicity requirement without reducing prior approved security and functionality.
+
+### Q-019 — Upstream load balancing and failover
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How extensive should the approved native Custom Locations capability be within an HTTP/HTTPS Proxy Host?
+What level of upstream load balancing should NPMi 2.0 retain?
 
-- A — Familiar custom locations: validated literal path-prefix routing to separately configurable HTTP/HTTPS upstream scheme, address and port. Provide clear path-preservation or prefix-replacement behavior and inherit appropriate host settings. Advanced matching and overrides require separate approval.
-- B — Expanded structured path routing: all of A plus exact-path matching, optional regular-expression matching using qualified NGINX syntax, explicit preserve/strip/replace path behavior, and per-location overrides for relevant structured proxy controls (headers, timeouts, body limits, buffering, WebSockets, upstream TLS settings and access/security policy). Use host-level inheritance by default where applicable; explicitly validate routing precedence, ambiguous definitions, unsafe overrides and matching/rewrite interactions. No arbitrary raw directive input is implied.
-- C — Restricted custom locations: literal path prefixes routed to the host's existing upstream with limited path rewriting; no separately configurable location upstream or advanced per-location overrides. This would narrow familiar custom-location behavior and require explicit migration resolution.
-- D — Another explicitly specified location routing policy.
+- A — Practical built-in load balancing and failover: an optional multiple-upstream pool for proxy hosts, configurable backend weights, round robin, least connections, IP affinity, primary/backup failover, and configurable passive failure thresholds/timeouts. Preserve the ordinary single-upstream workflow; use NGINX's supported upstream behavior and keep settings straightforward. Exact compatible algorithm combinations, stream applicability, and failure/retry semantics require qualification.
+- B — Everything in A plus application-level active HTTP health probes with configurable health endpoints and recovery thresholds. Active probes add runtime state and coordination; the implementation and its interaction with NGINX would require separate approval.
+- C — Single upstream only; remove native load balancing and failover. This would depart from the existing feature inventory and require explicit legacy migration resolution.
+- D — Another explicitly specified load balancing scope.
 
-Advice only: B is recommended to give administrators useful native routing flexibility while avoiding raw NGINX configuration for common path-based routing and keeping the main host form simple. Exact and prefix matching cover most routine cases; regex should be optional, clearly labeled and validated, with predictable precedence and protection against abusive patterns. A location must not accidentally bypass inherited access restrictions merely because a new upstream is configured. Explicit, authorized security overrides need a separately approved policy. Exact matcher semantics, rewrite and query-string behavior, escaping/normalization, ordering, inheritance, upstream pool integration, and permitted security overrides remain OPEN. The approved immediate Save and Apply workflow applies to location changes. No regex dependency, raw directive syntax, fixed UI layout, defaults or implementation is approved by this advice.
+Advice only: A is recommended under GOV-002. It retains the practical load balancing and failover capabilities already identified in the existing NPMi feature inventory, without expanding into a comprehensive traffic-management platform. Ordinary users need not configure a pool. The concrete benefit is distributing requests among available application replicas and providing a backup backend, without an additional health-controller architecture by default. B adds potentially useful proactive checks but also increases state, failure modes and operational configuration; no active-health subsystem is approved. C would simplify implementation at the expense of familiar functionality and migration. No service discovery, autoscaling, global traffic management, external health controller, algorithm default, specific upstream configuration format, or additional service is approved by this advice.
 
-Acceptance criteria: pending explicit owner choice; verify real routing for matching/nonmatching requests, overlapping paths, path and query-string preservation/rewrite, applicable overrides, invalid matching expressions and conflicts, security inheritance, and preservation of working configuration on failed activation. Test actual upstream requests rather than relying solely on generated configuration.
+Acceptance criteria: pending explicit owner choice. Qualify actual distribution, weighting, affinity, primary/backup behavior and recovery for each approved algorithm and supported traffic type; distinguish passive detection from any later approved active checks. Test failed upstreams and actual retry behavior without unsafe assumptions about replaying requests. Verify the single-upstream workflow remains simple and preserve approved legacy behavior. No implementation is authorized by this question.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
