@@ -17,7 +17,6 @@ locations=(
 	"/var/lib/logrotate"
 	"/var/lib/nginx"
 	"/var/log/nginx"
-	"/etc/nginx/nginx"
 	"/etc/nginx/nginx.conf"
 	"/etc/nginx/conf.d"
 )
@@ -46,8 +45,8 @@ for loc in "${locations[@]}"; do
 	chownit "$loc"
 done
 
-# Keep sensitive DDNS credentials private to the backend. The nftables
-# companion sees only the dedicated firewall subdirectory bind mount.
+# Keep sensitive DDNS credentials private to the backend. The integrated
+# firewall reads its policy from the dedicated firewall directory.
 mkdir -p /data/instance-security/firewall
 chown "$PUID:$PGID" /data/instance-security /data/instance-security/firewall
 chmod 0700 /data/instance-security

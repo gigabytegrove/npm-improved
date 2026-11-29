@@ -31,7 +31,7 @@ const (
 )
 var txPattern=regexp.MustCompile("^[a-f0-9]{32}$")
 var imageLine=regexp.MustCompile("^[[:space:]]*(?:export[[:space:]]+)?NPM_IMAGE[[:space:]]*=")
-var services=[]string{"backend","control-plane","nginx","firewall","frontend"}
+var services=[]string{"backend","control-plane","nginx","firewall"}
 
 type updateRequest struct {
 	Project string `json:"project_dir"`

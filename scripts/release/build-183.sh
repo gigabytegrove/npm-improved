@@ -32,7 +32,6 @@ PY
 REPO=gigabytegrove/npm-improved
 IMAGE=ghcr.io/gigabytegrove/npm-improved
 TAG=v1.8.3
-BASE=v1.4.0
 SOURCE="$(cd "$(dirname "$0")/../.." && pwd)"
 TOOLS="$SOURCE"
 SOURCE="${NPMI_RUNTIME_SOURCE:-$TOOLS}"
@@ -55,7 +54,7 @@ if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
   echo "$TAG already exists. Refusing to overwrite a release." >&2; exit 1
 fi
 ROOT="${NPMI_BUILD_ROOT:-/root/npm-improved-build}"
-mkdir -p "$ROOT/cache/$BASE" "$ROOT/tmp"
+mkdir -p "$ROOT/cache" "$ROOT/tmp"
 exec 9>"$ROOT/cache/.release.lock"
 flock -n 9 || { echo "Another release process owns $ROOT/cache/.release.lock" >&2; exit 1; }
 if [[ -n "${NPMI_RESUME_WORK:-}" ]]; then
@@ -66,7 +65,7 @@ if [[ -n "${NPMI_RESUME_WORK:-}" ]]; then
 else
   WORK="$(mktemp -d "$ROOT/tmp/npmi-183.XXXXXXXX")"
 fi
-mkdir -p "$WORK/dist" "$WORK/oci" "$WORK/logs"
+mkdir -p "$WORK/dist" "$WORK/logs"
 exec > >(tee -a "$WORK/logs/publisher.log") 2>&1
 trap 'printf "FAILED publisher line %s: %s; retained build: %s\\n" "$LINENO" "$BASH_COMMAND" "$WORK" >&2' ERR
 echo "SOURCE=$PIN"
@@ -82,38 +81,37 @@ source "$TOOLS/scripts/release/select-builder.sh"
 source "$TOOLS/scripts/release/qualify-183-image.sh"
 bash "$TOOLS/scripts/release/test-select-builder.sh"
 bash "$TOOLS/scripts/release/test-qualify-image.sh"
+# Preserve the Certbot versions from the already compiled, checksum-verified
+# candidate; this only inventories its dependencies, not its filesystem.
+# No prior NPMi image is used as a build base.
 if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
-CACHE="$ROOT/cache/$BASE"
-cat >"$WORK/base.sha256" <<'SUMS'
-03deccad0874b8938f4218f0550ac60a6d4b15f04df8822f37de678daf957a04  npm-improved-v1.4.0-linux-amd64.tar.gz
-4d4c9ffc17af573b7fdf951409fb0d39aca4a4659cce1b91f09fc5aadd421d2d  npm-improved-v1.4.0-linux-arm64.tar.gz
-SUMS
-for arch in amd64 arm64; do
-  asset="npm-improved-$BASE-linux-$arch.tar.gz"
-  if ! (cd "$CACHE"; grep "  $asset$" "$WORK/base.sha256" | sha256sum -c -); then
-    gh release download "$BASE" -R "$REPO" -p "$asset" -D "$WORK"
-    (cd "$WORK"; grep "  $asset$" "$WORK/base.sha256" | sha256sum -c -)
-    mv "$WORK/$asset" "$CACHE/$asset"
-  fi
-done
-(cd "$CACHE"; sha256sum -c "$WORK/base.sha256")
-python3 scripts/ci/docker-release-to-oci.py "$CACHE" "$WORK/oci" "$BASE"
+  REFERENCE="${NPMI_CERTBOT_REFERENCE:-ghcr.io/gigabytegrove/npm-improved:v1.8.3-amd64}"
+  [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$REFERENCE")" == 915eef48164d5eb8c581456c8abf646f39719dac ]]
+  mkdir -p "$WORK/certbot"
+  docker run --rm --network none --entrypoint /opt/certbot/bin/python "$REFERENCE" \
+    -m pip freeze --all --local > "$WORK/certbot/requirements.txt"
+  python3 - "$WORK/certbot/requirements.txt" <<'PY'
+import pathlib, re, sys
+file = pathlib.Path(sys.argv[1])
+rows = [line.strip() for line in file.read_text().splitlines() if line.strip()]
+assert rows and all(re.fullmatch(r"[A-Za-z0-9_.-]+==[A-Za-z0-9.+!_-]+", row) for row in rows), "Certbot requirements contain unpinned or unsupported entries"
+assert any(row.lower().startswith("certbot==") for row in rows), "Certbot version was not captured"
+file.write_text("\n".join(sorted(rows, key=str.lower)) + "\n")
+print("Preserved Certbot package versions:", len(rows))
+PY
+  cat "$WORK/certbot/requirements.txt"
+fi
+test -s "$WORK/certbot/requirements.txt"
 BUILDER="$(select_npmi_builder "$WORK")"
 docker buildx inspect "$BUILDER" --bootstrap
 DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-fi
-if [[ -n "${NPMI_RESUME_WORK:-}" ]]; then
-  BUILDER="$(select_npmi_builder "$WORK")"
-  docker buildx inspect "$BUILDER" --bootstrap
-fi
-# Build directly from fixed base archives. No v1.8.x image is used as FROM.
+# Build directly from upstream NGINX and Node, never an older NPMi image.
 for arch in amd64 arm64; do
   archive="$WORK/dist/npm-improved-$TAG-linux-$arch.tar.gz"
   if [[ -z "${NPMI_RESUME_WORK:-}" ]]; then
   docker buildx build --builder "$BUILDER" --progress plain \
     --platform "linux/$arch" \
-    --build-arg BASE_IMAGE=npmi_base \
-    --build-context "npmi_base=oci-layout://$WORK/oci:$arch" \
+    --build-context "npmi_certbot=$WORK/certbot" \
     --build-arg "BUILD_VERSION=${TAG#v}" \
     --build-arg "BUILD_COMMIT=$PIN" \
     --build-arg "BUILD_DATE=$DATE" \
@@ -139,14 +137,14 @@ with tarfile.open(file, "r:gz") as tar:
     assert labels["org.opencontainers.image.version"] == "1.8.3"
     assert labels["io.gigabytegrove.npmi.deployment"] == "self-contained-host"
     layers = len(config["rootfs"]["diff_ids"])
-    assert 0 < layers <= 100 and layers == len(entry["Layers"]), layers
+    assert 0 < layers <= 35 and layers == len(entry["Layers"]), layers
     print(f"PASS: {arch}, {layers} filesystem layers, one image")
 PY
   # Load the exact verified archive again on resume. Docker's inspected ID
   # is not assumed to be the raw archive config digest (image stores differ).
   docker load -i "$archive"
   [[ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE:$TAG")" == "$arch" ]]
-  [[ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$IMAGE:$TAG")" -le 100 ]]
+  [[ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$IMAGE:$TAG")" -le 35 ]]
   [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:$TAG")" == "$PIN" ]]
   [[ "$(docker image inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$IMAGE:$TAG")" == self-contained-host ]]
   docker image tag "$IMAGE:$TAG" "$IMAGE:$TAG-$arch"
@@ -224,7 +222,8 @@ trap - EXIT
 # published stable version unchanged while outstanding architectures and the
 # full host-network replacement/legacy migration are being qualified.
 install -m 0755 scripts/transition-to-embedded.py "$WORK/dist/npm-improved-$TAG-transition.py"
-(cd "$WORK/dist"; sha256sum npm-improved-"$TAG"-*.tar.gz npm-improved-"$TAG"-transition.py >"npm-improved-$TAG-SHA256SUMS.txt"; sha256sum -c "npm-improved-$TAG-SHA256SUMS.txt")
+install -m 0644 "$WORK/certbot/requirements.txt" "$WORK/dist/npm-improved-$TAG-certbot-requirements.txt"
+(cd "$WORK/dist"; sha256sum npm-improved-"$TAG"-*.tar.gz npm-improved-"$TAG"-transition.py npm-improved-"$TAG"-certbot-requirements.txt >"npm-improved-$TAG-SHA256SUMS.txt"; sha256sum -c "npm-improved-$TAG-SHA256SUMS.txt")
 printf '\nLOCAL BUILD COMPLETE (AMD64 and ARM64 only). No release published.\n'
 printf 'SOURCE=%s\nWORK=%s\n' "$PIN" "$WORK"
 printf 'Outstanding: ARMv7, ARMv6, i386; real host-network replacement and legacy migration qualification.\n'

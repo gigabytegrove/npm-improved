@@ -8,7 +8,8 @@ This contract supersedes the host-side updater model introduced in v1.4.1. Do no
 - Preserve persistent data, certificate files, custom site settings, database configuration, users, proxy hosts, streams and NPMX identity and role. Legacy upgrade must work generally, not only on maintainer machines.
 - Apply and verify firewall policy in the application; report real kernel state, specific errors and corrective action. Do not disable unrelated host filtering.
 - Support AMD64, ARM64, ARMv7, ARMv6 and i386 only after each platform's entire secure runtime and upgrade path are qualified. Do not advertise unbuilt architectures or ship unsupported insecure dependencies.
-- Release builds and tests run on authorized local infrastructure; GitHub Actions are prohibited.
+- Build from a clean, current upstream NGINX runtime and current source, never a previous compiled NPMi image. Keep the existing security-patched Node, NGINX and Go versions. Preserve the existing Certbot dependency set and record it with the artifacts. No redundant rootfs overlays, production test CAs or development frontend service. Target at most 35 filesystem layers for the clean images; verify the actual artifact.
+- Release builds and tests run on authorized local infrastructure; GitHub Actions are prohibited. A disposable runtime qualification daemon is test infrastructure only; do not use VFS or mount the production Docker socket into it.
 - No new features or unrelated redesign. Branded built-in default site is explicitly approved; existing custom modes are preserved.
 
 ## Release gates (not yet satisfied)
