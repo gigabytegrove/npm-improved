@@ -874,19 +874,67 @@ Run fault-injection and sustained-traffic tests on the approved release platform
 
 ### Q-015 — Proxy configuration change and activation workflow
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A; draft/manual-apply workflows rejected.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Immediate validated Save and Apply only.
+- B — Draft and manual Apply only.
+- C — Both, with immediate Save and Apply as default.
+- D — Custom configuration workflow.
+
+Advice presented: support both workflows through one transactional validation and activation engine, with immediate Save and Apply as the default. The owner instead selected immediate Save and Apply exclusively to eliminate the additional opportunity for operator error created by drafts and manual activation. Option C was advice only and is not approved.
+
+#### Owner's verbatim answer
+
+> Q-015 — My decision: Immediate validated Save and Apply only
+> Additional binding requirements: Draft and manual apply leaves too much room for error.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-001 | For ordinary NGINX-managed configuration changes, an explicit Save MUST initiate validation and activation as one operator-facing operation. Successfully saving a proxy host, redirect, stream or other approved traffic configuration MUST NOT require a second manual Apply action. | Exercise create, edit, enable, disable and delete operations for approved configuration types; verify each successful operation takes effect without a separate activation screen or action. Destructive actions remain subject to the later approved confirmation policy. |
+| PRX-002 | NPMi MUST NOT introduce a persistent draft workspace, pending-change queue requiring manual application, separate manual deployment workflow or optional draft/batch-apply mode. The owner expressly rejects these workflows because they create opportunities for operator error. | Inspect UI, API contracts, persisted state model and ordinary configuration workflows; demonstrate absence of a second manual apply step or saved but unapplied operator drafts. |
+| PRX-003 | NPMi MUST validate the complete effective candidate NGINX configuration before activation, including conflicts or dependencies involving existing configuration. Validation alone MUST NOT be represented as proof of successful runtime activation. | Submit invalid syntax, conflicts and invalid cross-object combinations; verify the candidate is rejected and the previous effective configuration remains operational. |
+| PRX-004 | A successful Save MUST mean that the requested change has been committed and its activation verified, not merely written to the application database or configuration files. While work is in progress or activation is unverified, the UI/API MUST accurately report the actual state rather than claim success. | Inject validation, file-write, reload, process and verification failures; compare reported outcomes with durable state and actual NGINX behavior. Verify normal successful saves using live requests. |
+| PRX-005 | Failed validation or activation MUST preserve or recover the last known-good committed configuration and protect unaffected services, consistent with DEP-061 and independent administration requirements. Failures MUST be actionable, must not silently discard prior working configuration, and must not require an operator to discover or manually apply an uncommitted change. | Fault-inject failures before, during and after attempted activation, including process termination and storage failures where applicable; verify preserved or recovered state, truthful diagnostics and traffic continuity wherever the underlying service remains available. |
+| PRX-006 | The implementation MUST prevent conflicting concurrent saves, stale changes and interrupted operations from silently producing mismatched database, generated configuration and active runtime state. Internal candidate staging, transaction metadata and recovery records are allowed only as implementation necessities, not user-facing draft or manual-apply workflows. | Exercise simultaneous conflicting and nonconflicting saves, interrupted commits, restart during activation and retry behavior; verify consistent committed state and accurate status. Exact concurrency and recovery design remains OPEN. |
+| PRX-007 | The normal configuration UX MUST minimize operator error and unnecessary steps. A user may edit an unsaved form, cancel it, correct validation errors or retry a failed Save; none of these may become an independently persisted pending deployment workflow. | Verify form cancellation, validation feedback, failed-save correction and successful save behavior; inspect navigation and API behavior for unapproved pending or draft workflows. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved. Options B and C, including optional draft/batch activation, are rejected for ordinary proxy configuration workflows.
+- Immediate Save and Apply means immediate initiation of the validated activation operation; it does not mean instant execution, blocking indefinitely, skipping validation, or guaranteeing activation under failed dependencies.
+- Explicit confirmation before a destructive action, ordinary unsaved form state, internal temporary candidate configuration, transaction logs, known-good revisions and automated recovery are not the rejected draft workflow.
+- A failed change must be distinguishable from active committed configuration. Retaining form inputs to help an operator correct a failed save must not be mistaken for a persisted deployable draft.
+- Activation verification does not imply that every remote upstream must be online for a valid proxy definition to be saved. The precise distinction between configuration activation and upstream health will be specified separately.
+- Imports, migration, cluster synchronization, configuration history, rollback of previously committed changes, and coordinated system maintenance are not decided by this answer. Their eventual workflows must respect the approved operator-error objective; do not invent an exception or additional manual activation step.
+- Exact renderer, configuration storage, transaction protocol, locks, atomicity/recovery mechanism, activation probes, error presentation, reload strategy and NPMX propagation semantics remain OPEN.
+- No application code, proxy configuration, database, production node or runtime environment has been modified or tested by recording this decision.
+
+#### Required verification
+
+Test successful saves for all subsequently approved NGINX-managed configuration types, and verify the active behavior rather than only inspecting generated files. Exercise invalid candidates, conflicting definitions, failed reload/activation, interrupted operations, concurrent saves and recovery after restart. Verify that the independent Admin service remains reachable during NGINX failures and that unaffected healthy traffic remains operational where technically possible. Confirm there is no separate operator-facing draft/pending/manual-apply workflow. Record actual configuration revision, database state, runtime observation and diagnostics for each test. Unresolved transaction and recovery semantics require further owner approval.
+
+### Q-016 — Core proxy object types and baseline feature coverage
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should operators save and activate changes to NGINX-managed proxy hosts, streams, redirects and other approved traffic configuration?
+Which primary traffic configuration objects must NPMi 2.0 provide as its baseline proxy functionality?
 
-- A — Validate and apply on each Save. Every successful save becomes the active configuration after validation and verified activation; a failed change leaves the previous known-good active state intact.
-- B — Draft and manually apply. Edits are saved as drafts, reviewed, and explicitly applied as a validated batch; no draft silently affects active traffic.
-- C — Support both, with immediate validated Save as the default and an optional explicit draft/batch workflow for coordinated changes. Both use the same transactional validation, activation and rollback mechanism; do not maintain two configuration engines.
-- D — Another explicitly specified configuration workflow.
+- A — Retain the complete familiar NPM/NPMi core object set: HTTP/HTTPS reverse proxy hosts, redirection hosts, explicit 404 hosts, configurable default/catch-all site behavior, and TCP and UDP streams. Include enabled/disabled state and appropriate management, validation and lifecycle actions for each type. Preserve the functional distinction between named HTTP hosts and Layer 4 streams. Detailed per-object capabilities remain separate decisions.
+- B — Retain HTTP/HTTPS reverse proxy hosts, redirection hosts and TCP/UDP streams, but consolidate explicit 404 hosts and default/catch-all behavior into general HTTP routing rules; existing legacy configuration must remain migratable without loss of behavior.
+- C — Use a single generalized routing interface for all traffic types while preserving all baseline HTTP/HTTPS, redirect, 404/default and TCP/UDP capabilities. The specific UI and data model would require separate approval.
+- D — Another explicitly specified baseline proxy object policy.
 
-All options are subject to the already approved requirement to preserve working configuration on validation/activation failure. None permits applying invalid NGINX configuration or claiming success based only on saving a database record.
+Advice only: A is recommended. Keep familiar object categories and their purpose-specific configuration behavior, rather than collapsing fundamentally different traffic types into a generic editor. A single first-party backend validation and activation architecture can still support all categories without duplicating core logic. This is a functional scope proposal, not approval of the old NPM UI, database schema or implementation. No feature removal, migration exception, exact menu structure, form design or additional object type is approved by this advice.
 
-Advice only: C is recommended. Routine edits should be straightforward and immediately effective when successfully validated and activated; a draft/batch option is useful for coordinated changes across multiple hosts, listeners or related settings. A shared transaction mechanism avoids duplicated configuration pipelines. Drafts introduce additional state, conflict detection and UI responsibilities, so they must be clearly distinguished from live configuration. If the owner prefers less complexity, A is a valid simpler direction. No workflow, specific storage format, configuration renderer, locking strategy, rollback journal, cluster propagation policy, approval gate or activation test mechanism is approved by this advice.
+The historical feature inventory additionally includes WebSockets, custom locations, advanced NGINX settings, access lists, IPv4/IPv6, upstream load balancing and failover. Their detailed requirements will be addressed separately and are not excluded by any option merely because they are not primary object types. Certificate management, stream listener publication, default-site response choices, proxy protocol handling, host conflict rules, and security policies also remain OPEN. Q-015 immediate validated Save and Apply applies to all subsequently approved configuration objects.
 
-Acceptance criteria: pending explicit owner choice. The eventual workflow must validate candidate configuration before activation, verify actual activation, preserve the last known-good state on failure, distinguish desired and active configuration truthfully, and keep unaffected services operational. Detailed consistency, recovery and concurrency rules will be specified during subsequent Q&A.
+Acceptance criteria: pending explicit owner choice; qualify every approved object type and lifecycle action, actual HTTP/HTTPS/TCP/UDP behavior as applicable, invalid configuration handling, independent administration, and migration coverage. No implementation is authorized by this question.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
