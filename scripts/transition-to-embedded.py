@@ -272,7 +272,7 @@ def external_identity(root, probe):
         check_regular(secret)
     return probe["counts"], probe["identity"], hashlib.sha256(secret.read_bytes()).hexdigest() if secret.exists() else None
 
-def database_filename(c, root):
+def database_filename(c, root, resolved_filename=None):
     env = environment({"environment": c["Config"]["Env"]})
     runtime = root / "data/database-config.json"
     if runtime.exists():
@@ -285,7 +285,7 @@ def database_filename(c, root):
         require(not any(env.get(k) for k in ("DB_MYSQL_HOST", "DB_POSTGRES_HOST")),
                 "External database migration requires qualified database recovery")
         filename = env.get("DB_SQLITE_FILE") or "/data/database.sqlite"
-    p = Path(filename)
+    p = Path(resolved_filename or filename)
     require(p.is_absolute() and p.is_relative_to("/data") and ".." not in p.parts,
             "Database must reside inside the preserved data mount")
     name = p.relative_to("/data")
@@ -525,7 +525,7 @@ def migrate(selected):
     taken = run("docker", "inspect", NAME, capture=True, check=False)
     require(taken.returncode != 0 or json.loads(taken.stdout)[0]["Id"] == c["Id"], "Canonical container name already in use")
     db = probe_database(c["Id"])
-    dbfile = database_filename(c, old) if db["engine"] == "sqlite" else None
+    dbfile = database_filename(c, old, db["filename"]) if db["engine"] == "sqlite" else None
     before = identity(old, dbfile) if dbfile is not None else external_identity(old, db)
     resolved = model(old, project, files, old / ".env")
     raw = model(old, project, files, old / ".env", raw=True)
@@ -533,6 +533,7 @@ def migrate(selected):
     require(("db" in candidate["services"]) == bool(db_container), "Existing database service differs from Compose configuration")
     bundled = False
     if db_container:
+        require(db_container["State"]["Running"], "Existing bundled database is not running")
         db_service = resolved["services"]["db"]
         volumes = db_service.get("volumes") or []
         require(len(volumes) == 1 and volumes[0]["type"] == "bind", "Bundled database requires its existing persistent bind mount")
@@ -733,6 +734,7 @@ def migrate(selected):
                 if dbfile is None and not bundled and snapshot.exists():
                     check_regular(snapshot)
                     run("docker", "stop", "-t", "30", replacement, timeout=90, check=False)
+                    require(not inspect(replacement)["State"]["Running"], "Candidate must be stopped before database recovery")
                     marker["restore"] = True
                     atomic(ROOT / ".npmi-legacy-transition.json", json.dumps(marker).encode())
                     run("docker", "start", replacement)

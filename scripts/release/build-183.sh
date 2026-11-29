@@ -195,4 +195,4 @@ install -m 0644 "$WORK/certbot/requirements.txt" "$WORK/dist/npm-improved-$TAG-c
 bash "$TOOLS/scripts/release/qualify-183-runtime.sh" "$WORK"
 printf '\nLOCAL BUILD AND AMD64 RUNTIME QUALIFICATION COMPLETE (AMD64 and ARM64 images only). No release published.\n'
 printf 'SOURCE=%s\nWORK=%s\n' "$PIN" "$WORK"
-printf 'Outstanding: legacy migration, version-to-version update, external database recovery and native ARM64 runtime qualification. 32-bit platforms deferred by maintainer.\n'
+printf 'Remaining before publication: version-to-version release download, external/bundled legacy database transitions, native ARM64 runtime and actual systemd cleanup qualification. 32-bit platforms deferred by maintainer.\n'

@@ -195,8 +195,7 @@ export async function getInstanceSecurityStatus() {
   const streams = await serviceRows();
   const ports = compileInstancePorts(streams, managementPort);
   const helper = readJSON(statusPath, null);
-  let desiredHash = null;
-  try { desiredHash = crypto.createHash("sha256").update(fs.readFileSync(policyPath)).digest("hex"); } catch {}
+  const desiredHash = crypto.createHash("sha256").update(JSON.stringify(buildInstancePolicy(config, streams, managementPort), null, 2) + "\n").digest("hex");
   const checkedAge = helper?.checkedAt ? Date.now() - Date.parse(helper.checkedAt) : Number.POSITIVE_INFINITY;
   const helperReady = Number.isFinite(checkedAge) && checkedAge >= 0 && checkedAge < 20000;
   const enabled = config.enabled !== false;

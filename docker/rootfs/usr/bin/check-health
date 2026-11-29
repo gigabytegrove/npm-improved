@@ -13,6 +13,21 @@ if ! jq -e '.engine == "integrated-host" and (.state == "active" or .state == "d
   echo "Integrated firewall has not verified its current policy"
   exit 1
 fi
+state="$(jq -r .state "$status")"
+tables="$(nft -j list tables)"
+owned="$(printf '%s' "$tables" | jq -r '[.nftables[] | .table? | select(.family=="inet" and .name=="npmi_instance")] | length')"
+if [ "$state" = active ]; then
+  [ "$owned" = 1 ] && nft list chain inet npmi_instance incoming >/dev/null 2>&1 || { echo "Active firewall chain missing"; exit 1; }
+  jq -e '.liveRulesObserved == true' "$status" >/dev/null
+else
+  [ "$owned" = 0 ] || { echo "Disabled firewall table still present"; exit 1; }
+fi
+if [ "$state" != confirmation_expired ]; then
+  policy=/data/instance-security/firewall/policy.json
+  [ -f "$policy" ] || { echo "Firewall policy is not ready"; exit 1; }
+  hash="$(sha256sum "$policy" | cut -d ' ' -f1)"
+  [ "$(jq -r .policyHash "$status")" = "$hash" ] || { echo "Firewall policy has not been applied"; exit 1; }
+fi
 if ! pgrep -x nginx >/dev/null; then
   echo "Nginx is not running"
   exit 1

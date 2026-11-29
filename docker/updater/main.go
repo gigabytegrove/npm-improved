@@ -404,6 +404,7 @@ func(o *runtimeOps) FinishRollback(ctx context.Context,tx transaction)error{
 	}
 	if err:=writeStatus(tx,state,message,tx.Failure);err!=nil{return err}
 	if err:=removeIfExists(requestPath);err!=nil{return err}
+	if err:=removeIfExists("/data/npmx-update-identity-checkpoint.json");err!=nil{return err}
 	if err:=cleanSnapshot(tx);err!=nil{return err}
 	return removeIfExists(journalPath)
 }
@@ -496,6 +497,24 @@ func writeReady(ready bool,reason string){
 	_ = os.MkdirAll(filepath.Dir(readyPath),0755)
 	_ = atomicJSON(readyPath,object{"mode":"embedded","ready":ready,"checkedAt":timestamp(),"project_dir":canonicalRoot,"reason":reason},0644,0,0)
 }
+// An orphaned preflight status must not disable updates indefinitely. A
+// real transaction has a durable journal or request; allow the backend time
+// to publish its authenticated request before clearing an abandoned status.
+func clearAbandonedStatus()error{
+	var status struct { State string; Action string; StartedAt string `json:"started_at"` }
+	if err:=readJSONFile(statusPath,&status,false);errors.Is(err,os.ErrNotExist){return nil}else if err!=nil{return err}
+	switch status.State{case "preflight","pulling","staging","restarting","verifying","rolling_back":default:return nil}
+	started,err:=time.Parse(time.RFC3339Nano,status.StartedAt)
+	if err==nil&&time.Since(started)<2*time.Minute{return nil}
+	lock,err:=takeLock();if errors.Is(err,syscall.EWOULDBLOCK){return nil};if err!=nil{return err};defer lock.Close()
+	if tx,err:=loadJournal();err!=nil||tx!=nil{return err}
+	if _,err:=os.Lstat(requestPath);!errors.Is(err,os.ErrNotExist){return nil}
+	// Reread after taking the lock to avoid clearing a newly queued action.
+	var current struct { State string; StartedAt string `json:"started_at"` }
+	if err:=readJSONFile(statusPath,&current,false);err!=nil{return err}
+	if current.State!=status.State||current.StartedAt!=status.StartedAt{return nil}
+	return writeStatus(transaction{Action:status.Action},"failed","Abandoned update status cleared; no replacement was pending.","")
+}
 func tick()error{
 	ctx,cancel:=context.WithTimeout(context.Background(),45*time.Minute);defer cancel()
 	if err:=validateProject();err!=nil{writeReady(false,err.Error());return err}
@@ -513,7 +532,7 @@ func tick()error{
 	}
 	writeReady(true,"")
 	var r updateRequest
-	if err=readJSONFile(requestPath,&r,false);errors.Is(err,os.ErrNotExist){return nil}else if err!=nil{logStatus(transaction{},"failed","Invalid embedded update request.",err.Error());return removeIfExists(requestPath)}
+	if err=readJSONFile(requestPath,&r,false);errors.Is(err,os.ErrNotExist){return clearAbandonedStatus()}else if err!=nil{logStatus(transaction{},"failed","Invalid embedded update request.",err.Error());return removeIfExists(requestPath)}
 	lock,err:=takeLock();if errors.Is(err,syscall.EWOULDBLOCK){return nil};if err!=nil{return err};defer lock.Close()
 	tx,err=loadJournal();if err!=nil||tx!=nil{return err}
 	t,err:=newTransactionFromRequest(self,r)

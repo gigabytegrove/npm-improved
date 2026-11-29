@@ -8,6 +8,8 @@ PIN="$(git -C "$SOURCE" rev-parse HEAD)"
 IMAGE=ghcr.io/gigabytegrove/npm-improved:v1.8.3
 ARCHIVE="$WORK/dist/npm-improved-v1.8.3-linux-amd64.tar.gz"
 DIND=docker:29-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
+TEST_IMAGE="npmi-qualification:${PIN:0:12}"
+EXPECTED_CONTAINERS=1
 LAB=""
 WATCH=""
 PASSED=0
@@ -35,6 +37,7 @@ cleanup() {
         fi
         docker rm -fv "$LAB" >/dev/null
     fi
+    docker image rm "$TEST_IMAGE" >/dev/null 2>&1 || true
     if (( ! PASSED )); then echo 'RUNTIME QUALIFICATION FAILED'; (( rc != 0 )) || rc=1; fi
     exit "$rc"
 }
@@ -61,14 +64,19 @@ wait_outcome() {
     return 1
 }
 assert_single() {
-    [[ $(D ps -aq | wc -l) == 1 ]]
+    [[ $(D ps -aq | wc -l) == "$EXPECTED_CONTAINERS" ]]
     [[ $(D inspect -f '{{.State.Running}} {{.HostConfig.NetworkMode}}' npm-improved) == 'true host' ]]
 }
 (cd "$WORK/dist"; sha256sum -c npm-improved-v1.8.3-SHA256SUMS.txt)
 echo '=== Starting isolated overlay2 qualification daemon ==='
 if ! docker image inspect "$DIND" >/dev/null 2>&1; then docker pull "$DIND"; fi
-LAB=$(docker run -d --name "npmi-183-runtime-test-$$" --privileged --network none \
-    -e DOCKER_TLS_CERTDIR= "$DIND" dockerd --host=unix:///var/run/docker.sock \
+# Python and GNU tar exist only in the disposable qualification daemon;
+# the migration script must execute inside this namespace, not on the host.
+mkdir -p "$WORK/lab"
+printf 'FROM %s\nRUN apk add --no-cache python3 tar\n' "$DIND" > "$WORK/lab/Dockerfile"
+docker build --pull=false -t "$TEST_IMAGE" "$WORK/lab"
+LAB=$(docker run -d --name "npmi-183-runtime-test-$" --privileged --network none \
+    -e DOCKER_TLS_CERTDIR= "$TEST_IMAGE" dockerd --host=unix:///var/run/docker.sock \
     --storage-driver=overlay2 --iptables=false --ip6tables=false)
 ready=0
 for ((i=0;i<90;i++)); do
@@ -182,6 +190,144 @@ wait_ready
 assert_single
 [[ $(D inspect -f '{{.Id}}' npm-improved) == "$OLD" ]]
 verify_data
-PASSED=1
 echo 'PASS: Automatic rollback and recovery of modified persistent data'
-echo 'NPMI 1.8.3 AMD64 RUNTIME QUALIFICATION PASSED'
+
+reset_lab() {
+    local ids
+    ids=$(D ps -aq)
+    if [[ -n "$ids" ]]; then
+        mapfile -t containers <<< "$ids"
+        D rm -fv "${containers[@]}" >/dev/null
+    fi
+    L rm -rf /opt/npm-improved /opt/npm-improved-legacy-test
+}
+db_nickname() {
+    D exec npm-improved node --input-type=module -e '
+        import db from "/app/db.js";
+        try {
+          const row=await db()("user").where({email:"qualification@example.test"}).first();
+          if(!row)process.exitCode=1;else console.log("NPMI_NICKNAME="+row.nickname);
+        } finally {await db().destroy();}
+    ' | sed -n 's/^NPMI_NICKNAME=//p'
+}
+for mode in mysql postgres; do
+    echo "=== Runtime qualification: $mode ==="
+    reset_lab
+    EXPECTED_CONTAINERS=2
+    if [[ "$mode" == mysql ]]; then dbimage=mariadb:11; else dbimage=postgres:17; fi
+    docker pull --platform linux/amd64 "$dbimage"
+    docker image inspect "$dbimage" -f 'Qualification database image: {{.Id}}'
+    docker save "$dbimage" | DI load
+    L mkdir -p /opt/npm-improved/data /opt/npm-improved/letsencrypt
+    L chmod 0700 /opt/npm-improved
+    docker cp "$SOURCE/deploy/compose.$mode.yaml" "$LAB:/opt/npm-improved/compose.yaml"
+    DBPASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+    printf '%s\n' "NPM_IMAGE=$IMAGE" 'ADMIN_PORT=81' 'DISABLE_IPV6=true' \
+      'INITIAL_ADMIN_EMAIL=qualification@example.test' "INITIAL_ADMIN_PASSWORD=$PASSWORD" \
+      "MYSQL_PASSWORD=$DBPASSWORD" "MYSQL_ROOT_PASSWORD=$DBPASSWORD" "POSTGRES_PASSWORD=$DBPASSWORD" |
+        docker exec -i "$LAB" sh -c 'umask 077; cat > /opt/npm-improved/.env'
+    D compose "${C[@]}" up -d --no-build --pull never
+    wait_ready
+    assert_single
+    TOKEN=$(login)
+    BEFORE=$(db_nickname)
+    [[ -n "$BEFORE" ]]
+    OLD=$(D inspect -f '{{.Id}}' npm-improved)
+    api POST version/update/restart "{\"password\":\"$PASSWORD\"}" >/dev/null
+    wait_outcome completed
+    wait_ready
+    assert_single
+    NEW=$(D inspect -f '{{.Id}}' npm-improved)
+    [[ "$NEW" != "$OLD" && $(db_nickname) == "$BEFORE" ]]
+    TOKEN=$(login)
+    OLD="$NEW"
+    (
+        deadline=$((SECONDS+300))
+        while (( SECONDS < deadline )); do
+            row=$(D inspect -f '{{.Id}} {{.State.Running}}' npm-improved 2>/dev/null || true)
+            read -r cid running <<< "$row" || true
+            if [[ -n "${cid:-}" && "$cid" != "$OLD" && "${running:-}" == true ]]; then
+                D exec "$cid" node --input-type=module -e '
+                    import db from "/app/db.js";
+                    try {
+                        const n=await db()("user").where({email:"qualification@example.test"}).update({nickname:"rollback-injected"});
+                        if(n!==1)process.exitCode=1;
+                    } finally {await db().destroy();}
+                '
+                D kill "$cid" >/dev/null
+                exit 0
+            fi
+            sleep 0.2
+        done
+        exit 1
+    ) &
+    WATCH=$!
+    api POST version/update/restart "{\"password\":\"$PASSWORD\"}" >/dev/null
+    wait "$WATCH"; WATCH=""
+    wait_outcome rolled_back
+    wait_ready
+    assert_single
+    [[ $(D inspect -f '{{.Id}}' npm-improved) == "$OLD" ]]
+    [[ $(db_nickname) == "$BEFORE" ]]
+    TOKEN=$(login)
+    echo "PASS: $mode replacement and actual database row rollback"
+done
+
+# Exercise the release transition using immutable, verified older images.
+# Only the release resolver is substituted in this isolated pre-publication
+# test. The production transition always resolves the published release.
+reset_lab
+EXPECTED_CONTAINERS=1
+docker cp "$SOURCE/scripts/transition-to-embedded.py" "$LAB:/tmp/transition.py"
+for oldversion in v1.4.0 v1.8.2; do
+    case "$oldversion" in
+      v1.4.0)
+        revision=4b27df377aab097fef84cf1c32f609c475249b77
+        digest=03deccad0874b8938f4218f0550ac60a6d4b15f04df8822f37de678daf957a04
+        composefile=compose.yaml ;;
+      v1.8.2)
+        revision=cc20b759940a9a4c70b1e2bcb548e81bba0f9e43
+        digest=6fca7692e3e392c28072d1f3c5799e2642fb16b42c921fed5e57644642c8143a
+        composefile=deploy/compose.yaml ;;
+    esac
+    reset_lab
+    oldarchive="$WORK/npm-improved-$oldversion-linux-amd64.tar.gz"
+    if [[ ! -f "$oldarchive" ]]; then
+        curl -fL --retry 3 "https://github.com/gigabytegrove/npm-improved/releases/download/$oldversion/$(basename "$oldarchive")" -o "$oldarchive"
+    fi
+    printf '%s  %s\n' "$digest" "$oldarchive" | sha256sum -c -
+    DI load < "$oldarchive"
+    oldimage="ghcr.io/gigabytegrove/npm-improved:$oldversion"
+    [[ $(D image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$oldimage") == "$revision" ]]
+    legacy=/opt/npm-improved-legacy-test
+    L mkdir -p "$legacy/data" "$legacy/letsencrypt"
+    git -C "$SOURCE" show "$revision:$composefile" > "$WORK/lab/legacy-compose.yaml"
+    docker cp "$WORK/lab/legacy-compose.yaml" "$LAB:$legacy/compose.yaml"
+    printf '%s\n' "NPM_IMAGE=$oldimage" "NPM_HOST_PROJECT_DIR=$legacy" 'ADMIN_PORT=81' 'DISABLE_IPV6=true' \
+      'INITIAL_ADMIN_EMAIL=qualification@example.test' "INITIAL_ADMIN_PASSWORD=$PASSWORD" |
+        docker exec -i "$LAB" sh -c "umask 077; cat > $legacy/.env"
+    D compose --project-directory "$legacy" -p npmi-legacy --env-file "$legacy/.env" \
+        -f "$legacy/compose.yaml" up -d --no-build --pull never --wait --wait-timeout 300
+    oldid=$(D ps -q --filter label=com.docker.compose.project=npmi-legacy --filter label=com.docker.compose.service=app)
+    [[ -n "$oldid" ]]
+    # Simulate the abandoned legacy request that previously blocked migration.
+    L sh -c "printf '{\"state\":\"preflight\"}\n' > $legacy/data/update-status.json; printf '{}\n' > $legacy/data/host-update-request.json; printf 'legacy-data\n' > $legacy/data/.qualification-marker"
+    # Use the actual host transition code, not a second migration algorithm.
+    L python3 -c '
+import importlib.util,sys
+spec=importlib.util.spec_from_file_location("transition","/tmp/transition.py")
+m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.resolve_release=lambda:sys.argv[2]
+m.migrate(sys.argv[1])
+' "$oldid" "$IMAGE"
+    wait_ready
+    assert_single
+    [[ $(L cat /opt/npm-improved/data/.qualification-marker) == legacy-data ]]
+    [[ $(L test ! -e /opt/npm-improved/data/host-update-request.json && echo yes) == yes ]]
+    [[ $(L test ! -e "$legacy" && echo yes) == yes ]]
+    TOKEN=$(login)
+    echo "PASS: $oldversion legacy data, authentication, canonical path and stale updater transition"
+done
+
+PASSED=1
+echo 'NPMI 1.8.3 AMD64 RUNTIME QUALIFICATION PASSED (SQLite, MySQL/MariaDB, PostgreSQL, legacy v1.4.0/v1.8.2)'
