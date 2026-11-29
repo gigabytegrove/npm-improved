@@ -1530,18 +1530,63 @@ Qualify real scheduled TCP connection checks with no customer traffic, configura
 
 ### Q-026 — Stream TLS passthrough and SNI routing
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Traditional stream forwarding and TLS passthrough; no native SNI-based stream routing or stream TLS termination.
+- B — Traditional forwarding with optional SNI-based routing: route compatible encrypted TCP connections by visible client-supplied SNI on a shared listener to a configured destination or compatible backend pool, without terminating or decrypting TLS. Provide simple hostname mappings and explicit unmatched/no-SNI behavior.
+- C — Custom TLS stream routing requirements.
+
+Advice presented: B provides useful shared-IP/port routing for compatible TLS services while retaining backend-owned certificates and native NGINX Open Source stream processing. The NGINX ssl_preread module is a candidate native capability requiring actual build/runtime qualification. Visible SNI is routing metadata, not authentication. Plaintext protocols, STARTTLS negotiation, arbitrary UDP traffic and encrypted ClientHello cannot be assumed to expose a usable routing hostname. The illustrated mail services and port numbers were examples, not approved defaults.
+
+#### Owner's verbatim answer
+
+> Q-026 — My decision: Traditional forwarding with optional SNI-based routing
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-106 | Preserve traditional TCP/UDP stream forwarding and ordinary TCP TLS passthrough. SNI routing MUST be optional and MUST NOT be required for single-destination streams, conventional port-based pools or non-TLS traffic. | Exercise existing plain TCP, UDP and encrypted TCP forwarding with SNI routing disabled; verify payload delivery and unchanged backend TLS termination. |
+| PRX-107 | NPMi MUST support optional hostname-based routing of compatible TLS TCP connections sharing a listener using visible SNI supplied in the TLS ClientHello. Administrators MUST be able to configure straightforward hostname-to-destination mappings, including compatible backend pools. | Configure distinct TLS backends on one listener and issue real TLS connections with different visible SNI names; verify actual destinations and backend certificate identities. |
+| PRX-108 | SNI-based passthrough MUST NOT terminate or decrypt client TLS at NPMi. Backend certificate ownership, private keys and end-to-end TLS negotiation MUST remain at the selected backend for this mode. The routing hostname MUST NOT be treated as proof of identity or authorization. | Verify the selected backend completes TLS negotiation and presents its own certificate; demonstrate that NPMi requires no backend private key for passthrough. Test untrusted and mismatched SNI inputs against approved access controls. |
+| PRX-109 | The SNI-routing configuration MUST provide explicit, predictable unmatched/no-SNI handling and validate ambiguous hostname mappings, listener conflicts and unsupported combinations. Do not silently send a connection to an arbitrary backend. Exact matching and fallback choices remain OPEN. | Test matching and nonmatching visible hostnames, absent SNI, malformed or unsupported ClientHello and conflicting listener/mapping configuration; verify the subsequently specified fallback behavior and preservation of working configuration. |
+| PRX-110 | SNI routing MUST use qualified NGINX Open Source capabilities and remain within the approved single-container, common configuration engine and practical-simplicity architecture. Required module availability MUST be verified on all approved release architectures. No NGINX Plus requirement, separate TLS inspection service or generalized conditional routing engine is authorized. | Inspect actual NGINX build/module configuration and runtime dependencies; qualify SNI routing on each supported platform combination and exercise normal forwarding without extra services. |
+| PRX-111 | Applicable stream backend pools MUST retain approved load balancing, passive failure detection and optional active TCP health checks when used with SNI routing. Health-driven changes and operator changes MUST preserve independent administration and unrelated services and use approved validated activation and recovery. | Exercise distinct SNI routes with compatible multi-backend pools, backend failure and recovery, conflicting edits and failed activation. Verify actual new-session destinations, accurate health status and unrelated service continuity. |
+| PRX-112 | Management and documentation MUST accurately describe SNI visibility and protocol limitations. Do not claim universal hostname detection for arbitrary TCP, UDP, plaintext negotiation, STARTTLS or hostnames hidden by encrypted ClientHello. Do not equate passthrough routing with HTTP reverse proxy routing or TLS termination. | Test supported TLS clients plus representative no-visible-SNI cases and ordinary streams; review UI/status/documentation for accurate capability reporting and approved fallback handling. |
+
+#### Scope, restrictions and operational implications
+
+- Option B is approved; preserve PRX-091–105 and prior requirements. SNI routing is additive and optional, not a replacement for existing Streams or HTTP Proxy Hosts.
+- SNI is visible client-supplied metadata when available, not proof of authorization. Do not bypass access policy or certificate identity verification based solely on a supplied hostname.
+- Exact hostname matching, wildcard support, fallback selection, listener ownership and collision behavior with HTTP/HTTPS listeners, pool integration and implementation details remain OPEN where material. Keep the operator interface straightforward under GOV-002.
+- The NGINX SSL Preread module is a technical reference, not evidence that any particular shipped binary includes it: https://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html
+- Stream TLS termination, upstream TLS origination, PROXY protocol, and source-address preservation mechanisms remain separate decisions. This answer does not authorize TLS interception, arbitrary protocol inspection or additional host privileges.
+- No application code, module build, runtime test, live node, deployment or release artifact has been changed or produced.
+
+#### Required verification
+
+Exercise ordinary TCP, UDP and TLS passthrough streams, then multiple visible SNI names on one listener using real TLS clients and distinct backend certificates. Verify the selected destinations, backend-owned TLS negotiation, unmatched/no-SNI and unsupported-input handling once specified, listener conflicts, compatible pools, health-driven failure/recovery and preservation of unrelated traffic and independent administration. Test failed activation and recovery, actual NGINX module availability and the supported platform/network matrix. Record real runtime evidence rather than treating generated directives or a build flag as proof of functionality.
+
+### Q-027 — Stream client IP forwarding (PROXY protocol)
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Beyond ordinary TCP/UDP forwarding, should NPMi support routing encrypted TCP connections by the hostname in the TLS ClientHello (SNI)?
+Should Streams support the PROXY protocol so compatible backend applications can receive original client connection information instead of seeing only the NPMi proxy address?
 
-- A — Familiar port-based stream forwarding, including ordinary TLS passthrough to the selected backend. No native SNI-based stream routing or stream TLS termination is added by this decision. Keep TCP streams transparent and retain the already approved load balancing and health checks.
-- B — Port-based forwarding plus optional TLS SNI-based passthrough routing: use the client-supplied visible SNI hostname to select a configured TCP backend or compatible backend pool on a shared listener, without terminating or decrypting TLS. Provide a straightforward hostname-to-destination mapping and explicit unmatched/no-SNI behavior. Preserve ordinary streams; do not add a generalized conditional routing editor or stream TLS termination by implication.
-- C — Another explicitly specified TLS stream routing scope.
+- A — Ordinary stream forwarding only. Preserve the normal transport proxy behavior; do not prepend PROXY protocol headers or accept them from incoming connections. Clearly document the source address seen by backends.
+- B — Optional outbound PROXY protocol for compatible TCP backends. Disabled by default; enable explicitly per applicable stream or SNI destination according to the qualified native NGINX configuration. Forward actual connection metadata using the supported protocol version(s); document the exact backend compatibility requirement. Do not accept inbound PROXY protocol or enable transparent source-address spoofing by implication.
+- C — Both optional outbound PROXY protocol and explicitly configured inbound PROXY protocol on dedicated trusted listener configurations. Only deliberately authorized upstream load balancers may supply asserted original client metadata; reject or prevent untrusted sources from using the inbound mode. Preserve accurate distinction between transport peer and asserted client address. Additional trust policy and capability qualification are required.
+- D — Another explicitly specified stream client-IP forwarding policy.
 
-Advice only: B is recommended if multiple TLS services need to share the same IP and TCP port while keeping certificates and TLS termination at their own backends. Native NGINX Open Source ssl_preread capability can inspect supported ClientHello metadata without terminating TLS, provided the qualified build includes the necessary module. This is useful for implicit TLS services with visible SNI, but it does not identify arbitrary TCP or UDP traffic, plaintext protocol negotiation, all STARTTLS sessions, or a hostname hidden by encrypted ClientHello. A is the simpler alternative when each service can use its own IP/port. Do not confuse SNI routing with HTTP host routing or treat untrusted client-supplied SNI as authentication. Exact supported hostname matching, fallback, shared-listener conflict rules, pool integration, module/build qualification and TLS termination remain OPEN. No new service, dependency, TLS interception or enterprise rule engine is proposed.
+Advice only: B is recommended under GOV-002. It provides practical client address visibility for compatible backend services and logging/security applications without introducing another inbound trust boundary or a transparent-routing architecture. PROXY protocol adds a header at the beginning of the forwarded connection; a backend must explicitly understand it or the connection may fail, including TLS passthrough services. Native NGINX Open Source version/module capabilities must be qualified; do not promise arbitrary PROXY protocol versions or UDP support. C is useful if NPMi itself operates behind a trusted Layer 4 load balancer but adds significant source-trust and listener configuration responsibilities. A is the simplest alternative. Exact protocol version, stream/pool/SNI compatibility, source metadata availability in host/bridge modes and configuration controls remain OPEN. No new privileges, host routing changes, external service, or dependencies are approved by this advice.
 
-Technical reference for qualification: https://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html
+Technical reference for qualification: https://docs.nginx.com/nginx/admin-guide/load-balancer/using-proxy-protocol/
 
-Acceptance criteria: pending owner choice. Verify ordinary encrypted TCP passthrough using real TLS clients and backends; if B is approved, test distinct visible SNI names on the same listener, selected backend certificates and unchanged TLS termination at the backend, no-SNI/unmatched behavior and listener conflicts. Verify existing stream balancing, health checks, unrelated traffic and independent administration remain functional. No implementation is authorized.
+Acceptance criteria: pending explicit owner choice. Verify ordinary streams remain unchanged when disabled. For approved outbound support, test real TCP backend parsing and original connection metadata, compatible TLS passthrough, unsupported backends, and actual network-mode source visibility. If inbound support is approved, test trusted and untrusted senders and attempts to forge source identity. Preserve existing health checks, failover, validated activation and independent administration. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
