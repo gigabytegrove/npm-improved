@@ -49,7 +49,7 @@ ADMIN_PORT=$((10#$ADMIN_PORT))
 (( ADMIN_PORT >= 1 && ADMIN_PORT <= 65535 && ADMIN_PORT != 80 && ADMIN_PORT != 443 && ADMIN_PORT != 3000 ))
 port_free() {
     local listeners
-    listeners="$(ss -H -ltn "sport = :$1")"
+    listeners="$(ss -H -ltn "sport = :$1")" || return 1
     [[ -z "$listeners" ]]
 }
 for port in 80 443 3000; do
@@ -64,8 +64,10 @@ if ! port_free "$ADMIN_PORT"; then
     port_free "$ADMIN_PORT" || { echo "Management port $ADMIN_PORT is occupied." >&2; exit 1; }
 fi
 if [[ "$MODE" == mysql ]]; then
+    (( ADMIN_PORT != 3306 )) || { echo "Management port conflicts with MariaDB." >&2; exit 1; }
     port_free 3306 || { echo "MariaDB port 3306 is occupied; use the existing external database workflow." >&2; exit 1; }
 elif [[ "$MODE" == postgres ]]; then
+    (( ADMIN_PORT != 5432 )) || { echo "Management port conflicts with PostgreSQL." >&2; exit 1; }
     port_free 5432 || { echo "PostgreSQL port 5432 is occupied; use the existing external database workflow." >&2; exit 1; }
 fi
 echo "Fresh $MODE deployment: $IMAGE, HTTP 80, HTTPS 443, management $ADMIN_PORT."
@@ -89,7 +91,7 @@ random_secret() { od -An -v -N 32 -tx1 /dev/urandom | tr -d ' \n'; }
 install -d -m 0700 "$ROOT/data" "$ROOT/letsencrypt"
 cd "$ROOT"
 docker compose config --quiet
-docker compose pull
-docker compose up -d --no-build --wait --wait-timeout 300
+if [[ "$MODE" != sqlite ]]; then docker compose pull db; fi
+docker compose up -d --no-build --pull never --wait --wait-timeout 300
 docker exec npm-improved /usr/bin/check-health
 printf 'NPM Improved v%s ready. Open http://SERVER-IP:%s from your trusted network.\n' "$VERSION" "$ADMIN_PORT"
