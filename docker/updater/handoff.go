@@ -37,6 +37,10 @@ type transaction struct {
 	QuiesceStarted bool `json:"quiesce_started"`
 	CandidateMayExist bool `json:"candidate_may_exist"`
 	Failure string `json:"failure,omitempty"`
+	TargetReference string `json:"target_reference,omitempty"`
+	TargetDigest string `json:"target_digest,omitempty"`
+	InitiatedBy string `json:"initiated_by,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
 }
 
 // Methods that mutate external state are required to be idempotent where they
