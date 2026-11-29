@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 import v8 from "node:v8";
+import { pathToFileURL } from "node:url";
 import db from "/app/db.js";
 import { configGet, getDatabaseRuntime, isMysql, isPostgres, isSqlite } from "/app/lib/config.js";
 
@@ -51,8 +52,11 @@ function readSnapshot(filename, expected) {
 }
 async function main() {
   const [action, expected, filename] = process.argv.slice(2);
-  if (action === "engine") {
-    console.log(engine());
+  if (action === "inspect" && expected === "sqlite") {
+    if (engine() !== "sqlite") throw Error("Active database engine differs from the authenticated request.");
+    const filename = configGet("database").knex.connection.filename;
+    const resolved = fs.realpathSync(filename);
+    if (!resolved.startsWith("/data/") || !fs.statSync(resolved).isFile()) throw Error("SQLite database must reside in the persistent data mount.");
     return;
   }
   if (!["inspect", "capture", "verify", "restore"].includes(action)) throw Error("Invalid database recovery action.");
@@ -85,6 +89,7 @@ async function main() {
     }
   }, {isolationLevel: "repeatable read"});
 }
+if (process.argv[1] === "-" || import.meta.url === pathToFileURL(process.argv[1] || "").href) {
 try {
   await main();
 } catch (error) {
@@ -93,4 +98,5 @@ try {
   process.exitCode = 1;
 } finally {
   await db().destroy();
+}
 }

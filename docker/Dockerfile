@@ -112,7 +112,7 @@ RUN --mount=type=bind,source=docker/scripts/install-s6,target=/tmp/install-s6,re
     certbot --version; \
     bash /tmp/install-s6 "$TARGETPLATFORM"; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*; \
-    mkdir -p /data /etc/letsencrypt /var/lib/logrotate /var/www/html; \
+    mkdir -p /data /etc/letsencrypt /var/lib/logrotate /var/lib/nginx /var/www/html; \
     rm -f /etc/nginx/conf.d/default.conf; \
     printf 'fs.file-max = 65535\n' > /etc/sysctl.conf
 
@@ -146,7 +146,7 @@ RUN set -eux; \
     setcap 'cap_net_bind_service=+ep' /usr/sbin/nginx; \
     getcap /usr/local/bin/npm-improved-control-plane /usr/sbin/nginx | grep -F cap_net_bind_service; \
     nginx -v 2>&1 | grep -F 'nginx/1.31.8'; \
-    chmod 0755 /etc/s6-overlay/s6-rc.d/firewall/run /etc/s6-overlay/s6-rc.d/updater/run; \
+    chmod 0755 /etc/s6-overlay/s6-rc.d/control-plane/run /etc/s6-overlay/s6-rc.d/firewall/run /etc/s6-overlay/s6-rc.d/updater/run; \
     chmod 0644 /etc/logrotate.d/nginx-proxy-manager; \
     rm -f /etc/nginx/conf.d/dev.conf /etc/nginx/conf.d/production.conf \
       /etc/s6-overlay/s6-rc.d/user/contents.d/frontend; \

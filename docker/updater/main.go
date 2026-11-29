@@ -185,11 +185,7 @@ func(o *runtimeOps) Stage(ctx context.Context,tx *transaction)error{
 	if err:=validateProject();err!=nil{return err}
 	// Reuse the actual backend database resolution, including runtime overrides.
 	if tx.DatabaseEngine!="sqlite" && tx.DatabaseEngine!="mysql" && tx.DatabaseEngine!="postgres"{return errors.New("unsupported database engine")}
-	cmd:=exec.CommandContext(ctx,"node","/app/lib/update-database.js","engine")
-	out,err:=cmd.Output();if err!=nil||strings.TrimSpace(string(out))!=tx.DatabaseEngine{return errors.New("active database engine differs from the authenticated request")}
-	if tx.DatabaseEngine!="sqlite"{
-		if err:=databaseRecovery(ctx,"inspect",tx.DatabaseEngine);err!=nil{return err}
-	}
+	if err:=databaseRecovery(ctx,"inspect",tx.DatabaseEngine);err!=nil{return err}
 	if err:=os.Remove(requestPath);err!=nil{return err}
 	old,err:=o.d.image(ctx,o.self.Image);if err!=nil{return err}
 	tx.PreviousImage=old.ID

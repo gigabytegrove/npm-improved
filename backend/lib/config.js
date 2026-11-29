@@ -115,7 +115,10 @@ const configure = () => {
 			instance = configData;
 			instance.databaseRuntime = {
 				source: "config-file",
-				engine: configData.database.engine === mysqlEngine ? "mysql" : configData.database.engine,
+				engine: configData.database.engine === mysqlEngine ? "mysql" :
+					configData.database.engine === postgresEngine ? "postgres" :
+					[sqliteClientName, legacySqliteClientName].includes(configData.database.knex?.client) ? "sqlite" : "unknown",
+				filename: configData.database.knex?.connection?.filename,
 				shared: false,
 			};
 			instance.keys = getKeys();

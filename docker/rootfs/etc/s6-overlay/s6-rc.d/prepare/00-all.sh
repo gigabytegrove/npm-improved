@@ -13,7 +13,8 @@ if [ "$DEBUG" = "true" ]; then
 	set -x
 fi
 
-/usr/local/bin/npm-improved-updater --startup-gate
+. /etc/s6-overlay/s6-rc.d/prepare/60-secrets.sh
+/command/with-contenv /usr/local/bin/npm-improved-updater --startup-gate
 
 . /etc/s6-overlay/s6-rc.d/prepare/10-usergroup.sh
 . /etc/s6-overlay/s6-rc.d/prepare/20-paths.sh
@@ -23,5 +24,4 @@ fi
 . /etc/s6-overlay/s6-rc.d/prepare/40-dynamic.sh
 . /etc/s6-overlay/s6-rc.d/prepare/45-admin-port.sh
 . /etc/s6-overlay/s6-rc.d/prepare/50-ipv6.sh
-. /etc/s6-overlay/s6-rc.d/prepare/60-secrets.sh
 . /etc/s6-overlay/s6-rc.d/prepare/90-banner.sh
