@@ -410,23 +410,68 @@ On approved platforms, deploy identical release images in isolated host-network 
 
 ### Q-007 — Supported Docker platforms and CPU architectures
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option C, with a broad Docker compatibility objective. Exact scope beyond option C and the meaning of full feature parity across constrained environments require confirmation in Q-007A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Native Linux AMD64 and ARM64 only.
+- B — AMD64, ARM64, Docker Desktop and compatible NAS platforms.
+- C — Everything in B, plus 32-bit ARM (ARMv7).
+- D — Native Linux AMD64 only.
+- E — Custom platform requirements.
+
+Advice presented (not independently binding): option B would provide broad portability while limiting the release qualification burden. Docker Desktop host networking differs from native Linux, including access to physical interfaces and firewall capabilities.
+
+#### Owner's verbatim answer
+
+> Q-007 — My decision: Everything in B, plus 32-bit ARM
+> Additional binding requirements: I want full support for anything that can run docker. So C makes the most sense.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-006 | NPMi MUST officially support native Linux Docker Engine on AMD64, ARM64 and 32-bit ARMv7. Published release images MUST cover linux/amd64, linux/arm64 and linux/arm/v7. | Inspect published multiarchitecture manifest and independently pull, deploy and qualify native runtime artifacts for all three architectures. |
+| DEP-007 | NPMi MUST support Docker Desktop in Linux-container mode on Windows and macOS and compatible NAS platforms, in addition to native Linux servers. No restriction to one Linux distribution, a particular physical server or a particular NAS vendor is authorized. | Install and exercise the published image on documented representative environments, using the applicable approved network mode and the complete approved feature test matrix. |
+| DEP-008 | Docker portability and broad environment support MUST be explicit design and release objectives. The owner's requirement is full support for anything that can run Docker; do not silently narrow it to the three currently enumerated architectures or dismiss a platform simply because it is uncommon. | Maintain a platform inventory, compatibility matrix, dependency/build feasibility assessment and actual runtime qualification results; document gaps and obtain explicit owner decisions before excluding any Docker-capable environment. |
+| DEP-009 | Support MUST be genuine rather than a build-only or emulation-only claim. Each advertised architecture/environment MUST have runtime qualification covering the approved application, independent administration, routing, networking, storage, update and recovery requirements. | Native target execution evidence, functional results and release artifact checks; clearly identify any supplemental emulation tests and any unverified combinations. |
+| DEP-010 | Platform-specific limitations MUST NOT be silently converted into feature removals, advertised as full parity, or hidden behind an inaccurate healthy status. Any conflict between the full-support objective and platform capabilities MUST be brought to the owner for an explicit resolution. | Capability detection tests, platform matrix review and traceability of any expressly approved exceptions. |
+
+#### Scope, restrictions and operational implications
+
+- Option C is binding. ARMv7/32-bit ARM is not optional or deferred merely because the recommendation favored B. The build, release and runtime qualification plans must accommodate 32-bit address space, dependencies, database drivers and resource behavior.
+- Docker Engine's official installation matrix also lists ppc64le and s390x on certain Linux distributions. Docker build tooling recognizes additional architectures, but that is not proof of maintained Docker Engine support or application runtime compatibility.
+- Windows-native container mode is different from Docker Desktop Linux-container mode. The owner has not explicitly approved a separate Windows-native NGINX/Go application runtime, so that question cannot be inferred from the selection of C.
+- Docker Desktop host networking is Layer 4 and has platform-specific restrictions. Docker compatibility alone does not establish the availability of Linux host interfaces, firewall capabilities, privileged operations, or storage and networking semantics.
+- Docker documents that Docker Engine v28 is the last major version supporting the Raspberry Pi OS 32-bit distribution specifically; this is not a blanket statement that all ARMv7 Linux Docker support has ended. Verify actual target OS and runtime versions and seek owner approval for any unavoidable compatibility or lifecycle boundary.
+- The approved host-default/bridge-alternative requirements DEP-001–005 continue to apply. Exact minimum Docker/kernel versions, rootless support, specific hardware environments, other CPU architectures, full feature parity and any unavoidable capability exceptions remain OPEN; none may be resolved by silently narrowing the owner's request.
+- Retain a single first-party NPMi application implementation across approved platforms; architecture-specific compilation and base/runtime packages are permitted as necessary for compatible images, subject to dependency and security requirements.
+- No platform support has been implemented or qualified as part of this documentation change.
+
+#### Required verification
+
+Build and publish architecture-specific images with a verified manifest only after qualification. Use native target execution to establish functional compatibility, including 32-bit ARM resource and storage behavior, persistent configuration, certificate handling, independent administration during NGINX failure, approved stream protocols, networking, upgrades and rollback. Record exact hardware, OS, Docker version, networking mode and image identity. Maintain a clear distinction between build success, emulation, actual runtime qualification and verified platform support.
+
+Official technical references checked 2026-11-29:
+- https://docs.docker.com/engine/install/
+- https://docs.docker.com/engine/install/raspberry-pi-os/
+- https://docs.docker.com/engine/network/drivers/host/
+- https://docs.docker.com/faqs/platform/
+
+### Q-007A — Scope of universal Docker support and platform capability differences
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Which environments should be officially supported and qualified for NPMi 2.0?
+How should the broad full-support objective be applied where Docker supports additional CPU architectures or where platforms cannot provide identical host-level network capabilities?
 
-- A — Native Linux Docker Engine on AMD64 and ARM64 only, across compatible distributions; host and bridge networking.
-- B — Native Linux Docker Engine on AMD64 and ARM64 as the full-feature production target; additionally qualify Docker Desktop in Linux-container mode on Windows/macOS and compatible Linux-based NAS environments, with explicit documented mode and feature limitations and no unsupported parity claims.
-- C — All of B plus ARMv7 (32-bit ARM), with separate build and runtime qualification.
-- D — AMD64 only on native Linux Docker Engine.
-- E — Another explicitly specified platform/architecture policy.
+- A — Qualify all architectures in the official Docker Engine installation matrix (AMD64, ARM64, ARMv7, PPC64LE and S390X, as applicable to supported OS versions) plus Docker Desktop Linux-container mode and compatible NAS environments. Require full core application functionality; platform-specific host capabilities may have explicitly owner-approved alternatives or exceptions only. Additional architectures outside that matrix are considered individually and require owner decisions.
+- B — Keep the three explicit option C image architectures as the initial release requirement, while treating all other Docker-capable architectures as a binding expansion objective. No claim of full universal support until qualified; the owner must approve the scope and release sequencing.
+- C — Require every approved feature, including native host-level firewall behavior, on every Docker-capable environment, with no platform exceptions; if technically impossible, release remains blocked until an owner-approved resolution exists.
+- D — Another explicitly specified compatibility scope, including any requirement for Windows-native containers, ARM variants below ARMv7 or other architectures.
 
-Advice only: B is proposed to retain multiarchitecture portability and avoid tying the product to one Linux distribution or server. It preserves a clear native-Linux production reference while recognizing that Desktop and NAS environments may not expose the same kernel capabilities, host interfaces, filesystem semantics or permissions. Each advertised platform must have real qualification evidence; a successfully built image is not proof of platform support. If full feature parity is required on every platform, the feasibility and resulting support scope must be explicitly resolved rather than assumed. Windows-native containers are not proposed; Docker Desktop would run Linux containers. Exact supported distributions, NAS products, minimum versions, rootless support, feature exceptions and installation mechanisms remain OPEN.
-
-Official references checked 2026-11-29:
-- https://docs.docker.com/engine/network/drivers/host/
-- https://docs.docker.com/build/building/multi-platform/
-- https://docs.docker.com/desktop/features/networking/
-
-Acceptance criteria: pending explicit owner platform decision and subsequent compatibility matrix.
+Advice only: A is proposed for broad practical Docker support, with a full-feature core and transparent, separately approved alternatives for capabilities genuinely unavailable on particular platforms. This is not a request to accept reduced functionality without review. No additional architecture, exception, release scope or platform exclusion is approved by this proposal. Official Docker Engine architecture coverage is distribution-specific and does not imply universal hardware compatibility.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
