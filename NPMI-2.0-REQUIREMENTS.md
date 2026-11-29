@@ -282,7 +282,7 @@ Review the source and build output for Go templates and Tailwind CSS; inspect re
 ### Q-005 — Client-side interactivity
 
 Date: 2026-11-29
-Status: APPROVED for the efficiency and long-term project-benefit objective; OPEN for the specific implementation technology.
+Status: APPROVED for the efficiency and long-term project-benefit objective; technology resolved by Q-005A below.
 Implementation status: NOT STARTED.
 Verification status: NOT TESTED.
 
@@ -320,17 +320,67 @@ Advice presented (not approved): HTMX and Alpine.js can complement each other; v
 
 ### Q-005A — Client-side technology confirmation
 
-Status: OPEN. No option is preselected or approved.
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
 
-Proposed approach (assistant advice only): HTMX for Go-rendered partial updates and first-party vanilla JavaScript for local interactions; do not include Alpine.js as a baseline dependency. Consider a targeted library later only if a concrete need and benefit are established and the owner explicitly approves it. This is a reasoned proposal, not a measured performance result.
+#### Question and options presented
 
-Options:
-- A — Approve HTMX plus first-party vanilla JavaScript as the baseline, with additional libraries subject to explicit approval.
-- B — Approve HTMX plus Alpine.js plus first-party vanilla JavaScript as the baseline.
-- C — Approve first-party vanilla JavaScript only as the baseline; any added interaction library requires explicit approval.
-- D — Defer the technology decision until comparative evaluation criteria are agreed and the alternatives are evaluated, then request explicit owner approval of the resulting proposal.
-- E — Another explicitly specified approach.
+- A — HTMX plus first-party vanilla JavaScript; additional libraries require explicit approval.
+- B — HTMX plus Alpine.js plus first-party vanilla JavaScript.
+- C — First-party vanilla JavaScript only.
+- D — Defer technology selection until comparative evaluation.
+- E — Another approach.
 
-All alternatives remain subject to the approved architecture and efficiency requirements. A decision to defer leaves the technology OPEN; it does not grant the assistant authority to select a library or begin product implementation.
+After the owner requested a clearer direction, the assistant recommended A, with Go for the backend, API and independent web server; Go HTML templates for rendered pages and reusable components; Tailwind CSS for styling; HTMX for dynamic content, asynchronous forms, filtering and pagination; and vanilla JavaScript for modals, interactive controls and live monitoring. The recommendation included locally bundled assets, no baseline Alpine.js, no required production Node.js runtime and no external frontend service. Rationale: keep browser-side execution lightweight, centralize application logic in Go, reduce duplicated rendering logic and preserve room for future development. These are architectural expectations, not measured performance results.
+
+#### Owner's verbatim answer
+
+> Q-005A — I explicitly approve Option A: HTMX + first-party vanilla JavaScript, including the proposed architecture and locally bundled frontend assets. Additional libraries require explicit approval.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| FND-018 | The hybrid frontend MUST use HTMX and first-party vanilla JavaScript alongside the already approved Go HTML templates and Tailwind CSS. HTMX handles dynamic server-rendered updates, asynchronous forms, filtering and pagination; first-party JavaScript handles local interactive controls, modals and live monitoring. | Inspect source, dependency manifest and browser network activity; exercise each named interaction against the independently served Go UI. |
+| FND-019 | Frontend assets MUST be bundled locally and served by the independent Go service. Required UI assets MUST NOT depend on CDN availability, external asset hosts, NGINX or Apache. | Block external network access, stop NGINX, and verify authenticated admin pages, styles, scripts, fonts and essential interactions still function with the Go service reachable. |
+| FND-020 | Alpine.js and other additional frontend libraries MUST NOT be added without explicit owner approval. No dependency may be introduced merely because it simplifies implementation. Any proposed new library must be identified with its concrete benefit, cost, security/maintenance implications and alternatives for an owner decision. | Compare dependency inventory and shipped assets to approved decisions; each added library has an explicit approval record. Unapproved dependencies block qualification. |
+| FND-021 | Production administration MUST NOT require a Node.js runtime or separate frontend service. All essential application rendering and frontend asset delivery MUST remain within the approved independent Go administration architecture. | Inspect final runtime image and process tree and test the complete admin service with no external frontend service or production Node.js runtime. |
+| FND-022 | Technology selections MUST continue to satisfy the efficiency and future maintainability objective FND-016; approval of HTMX does not waive resource, accessibility or reliability qualification. | Run representative workflow, browser interaction, resource and failure tests against subsequently approved acceptance thresholds. |
+
+#### Scope, restrictions and unresolved details
+
+- This decision resolves the client-interaction technology left OPEN by Q-005. Do not substitute Alpine.js, React, Vue, Svelte or a different application framework without approval.
+- Local packaging applies to essential frontend assets; it does not forbid legitimate outbound application integrations such as certificate issuance or DNS providers, which are separate decisions.
+- The selected technology does not approve exact HTMX/Tailwind versions, build tools, specialized charting libraries, live-update transport, asset embedding mechanism or arbitrary third-party Go libraries. Broader dependency policy and exact version selection remain subject to subsequent planning.
+- The approved architecture does not imply that HTMX replaces the authenticated API, client-side form validation, server authorization or secure request handling. API structure, authentication, CSRF protections and failure behavior are to be specified in the appropriate Q&A sections.
+- Maintain FND-006–008, FND-012–017 and existing visual identity. No performance result or working implementation is claimed.
+
+#### Required verification
+
+Build and inspect locally bundled assets; verify no unapproved frontend library is shipped or loaded. Test host editing, asynchronous validation and save failure, filtering, pagination, modal keyboard behavior and live monitoring, including network interruption and NGINX failure. Demonstrate direct management access without external frontend assets or a production Node.js service. Exact browser support, resource limits and detailed functional acceptance criteria remain subject to further decisions.
+
+### Q-006 — Docker networking model
+
+Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+
+Which Docker network modes should NPMi 2.0 officially support?
+
+- A — Host networking only. On native Linux, NGINX listens directly on host addresses/ports; adding a stream does not require Docker port publishing. Shared host network namespace requires careful firewall and privilege boundaries. Port conflicts are host-wide.
+- B — Bridge networking only. Docker network isolation and explicit published ports; custom external stream ports normally require changes to Docker port publishing and container recreation. Source IP and firewall behavior must be qualified for supported topologies.
+- C — Both, with host networking the recommended/default deployment on supported native Linux hosts and bridge networking an explicitly supported alternative. Both modes require independent qualification, documentation and truthful capability reporting.
+- D — Both, with bridge networking as the recommended/default deployment and host networking as an alternative.
+- E — Another explicitly specified deployment model.
+
+Advice only: C is proposed to preserve direct host listener behavior for dedicated production reverse proxies and offer a portable alternative for deployments needing port mappings or Docker network isolation. Supporting both increases test and maintenance obligations. Native Linux host networking and Docker Desktop host networking have materially different capabilities; no assumption of equivalent firewall behavior is permitted. A chosen mode does not authorize host-wide firewall changes, Docker socket access or arbitrary privileged execution. Exact OS/platform coverage, interface bindings, port defaults, network privileges, firewall scope and migration behavior remain OPEN.
+
+Technical references (consulted 2026-11-29):
+- https://docs.docker.com/engine/network/drivers/host/
+- https://docs.docker.com/engine/network/drivers/bridge/
+- https://docs.docker.com/engine/network/port-publishing/
+- https://docs.docker.com/engine/network/packet-filtering-firewalls/
+
+Acceptance criteria: pending explicit owner choice. Each approved mode must be qualified separately against the subsequent feature, firewall, deployment and update requirements; unsupported functionality must not be silently advertised as working.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
