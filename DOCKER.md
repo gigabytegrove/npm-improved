@@ -8,8 +8,8 @@ NPM Improved includes production-ready Docker Compose definitions in the reposit
 
 - Docker Engine 24 or newer
 - Docker Compose v2
-- Git
-- TCP ports 80, 81, and 443 available on the host, unless overridden in `.env`
+- TCP ports 80 and 443, loopback TCP port 3000, and management port 81 (configurable)
+- Linux host networking and `NET_ADMIN` for the integrated firewall
 
 ## Quick start: SQLite
 
@@ -17,22 +17,9 @@ Use the precompiled Docker image and canonical installation instructions in the 
 
 ## Port conflicts
 
-The installer checks the configured host ports before building. It never stops an existing service automatically. When a port is occupied it detects free alternatives on that specific host instead of suggesting fixed port numbers.
+NPMi uses host networking. Ports 80 and 443 are the public proxy listeners and 3000 is the local backend listener. The management listener defaults to 81 and can be changed using `ADMIN_PORT`. Restrict management access to trusted networks.
 
-If configured ports are already in use because NPM Improved is being tested alongside another reverse proxy, the installer prints free host-side mappings it found. To apply those detected mappings automatically and continue:
-
-```bash
-./scripts/install-docker sqlite --auto-ports
-```
-
-The selected ports are written to `.env`. The internal container ports remain 80, 81, and 443.
-
-To inspect a conflict manually:
-
-```bash
-ss -ltnp | grep -E ':(80|81|443)\\b' || true
-docker ps --format 'table {{.Names}}\\t{{.Ports}}'
-```
+The optional fresh-install script checks occupied ports and never stops another service. Use `--auto-ports` to select an available management port. HTTP and HTTPS are not silently remapped.
 
 ## Change databases from the UI
 
@@ -50,25 +37,17 @@ Selections made in the UI are stored in `/data/database-config.json` and take pr
 
 For multi-server Shared MySQL deployments, all nodes must use the same NPM Improved version and must also share or replicate certificate/custom assets. See [Database & Shared MySQL](docs/src/guide/database.md).
 
-## MariaDB / MySQL
+## MariaDB / MySQL and PostgreSQL
 
-Copy and edit the environment file first. Set both `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD`. The MariaDB Compose stack refuses to start while either value is blank.
-
-```bash
-cp .env.example .env
-# Set MYSQL_PASSWORD and MYSQL_ROOT_PASSWORD in .env
-./scripts/install-docker mysql
-```
-
-## PostgreSQL
-
-Copy and edit the environment file first. Set `POSTGRES_PASSWORD`. The PostgreSQL Compose stack refuses to start while it is blank.
+For a fresh installation from the release checkout, run one of these commands:
 
 ```bash
-cp .env.example .env
-# Set POSTGRES_PASSWORD in .env
-./scripts/install-docker postgres
+sudo ./scripts/install-docker mysql
+# Or, for PostgreSQL:
+sudo ./scripts/install-docker postgres
 ```
+
+Both use the precompiled application image. The installer creates unique database passwords in the private `/opt/npm-improved/.env` file. Optional database services are separate from NPMi itself; no extra updater or firewall service is installed. A previously provisioned external database can be used through the existing deployment configuration and database settings.
 
 ## Persistent data
 
@@ -90,15 +69,13 @@ Do not delete these directories during upgrades.
 
 ## Configuration
 
-Host-facing ports are controlled through `.env`:
+The management listener is controlled through `.env`:
 
 ```dotenv
-HTTP_PORT=80
 ADMIN_PORT=81
-HTTPS_PORT=443
 ```
 
-The internal management listener remains on port 81. Changing `ADMIN_PORT` changes only the host-side mapping.
+HTTP and HTTPS use host ports 80 and 443.
 
 Optional first-user bootstrap:
 
@@ -130,20 +107,9 @@ Use **Settings → Update** for release updates, reinstall, restart and rollback
 
 Existing legacy installations must use the one-time transition in the v1.8.3 release notes. This removes obsolete host-side NPMi resources only after the replacement is verified.
 
-### CLI update/recovery path
+### CLI recovery
 
-The source installer remains supported for manual recovery and rebuilds.
-It preserves existing host-side data volumes:
-
-```bash
-cd /path/to/npm-improved
-git pull --ff-only
-sudo ./scripts/install-docker sqlite
-```
-
-Use `mysql` or `postgres` instead of `sqlite` when your actual Compose
-deployment uses that underlying database mode. Do not run the source installer
-against a custom production Compose layout without checking its configuration.
+Use the embedded update/recovery controls for an existing installation. The fresh installer refuses to replace existing data, and no source rebuild is required.
 
 ## Logs and status
 

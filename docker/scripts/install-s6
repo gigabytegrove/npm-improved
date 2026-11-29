@@ -4,8 +4,8 @@ version=3.2.3.0
 case "${1:?Target platform is required}" in
     linux/amd64) arch=x86_64; digest=a93f02882c6ed46b21e7adb5c0add86154f01236c93cd82c7d682722e8840563 ;;
     linux/arm64|linux/arm64/v8) arch=aarch64; digest=0952056ff913482163cc30e35b2e944b507ba1025d78f5becbb89367bf344581 ;;
-    linux/arm/v7) arch=armhf; digest=1ff4721b2a51e4f4dd9dbfffa47a994f14dbc3048853a83f7fb1c6ce93d59bf4 ;;
-    linux/arm/v6) arch=arm; digest=d20c32160e7b8931170f71772a49229955503a003fc4604e708551e1393d9dee ;;
+    linux/arm/v7) arch=arm; digest=d20c32160e7b8931170f71772a49229955503a003fc4604e708551e1393d9dee ;;
+    linux/arm/v6) arch=armhf; digest=1ff4721b2a51e4f4dd9dbfffa47a994f14dbc3048853a83f7fb1c6ce93d59bf4 ;;
     linux/386) arch=i686; digest=83e7b518d4c163ee9c8852ceb4e2758e2b0a24ed573f9b41b72111222dc81ce0 ;;
     *) printf 'Unsupported S6 platform: %s\n' "$1" >&2; exit 2 ;;
 esac

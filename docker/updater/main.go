@@ -355,7 +355,7 @@ func replaceImageEnvironment(path,ref string)error{
 }
 func(o *runtimeOps) PrepareCommit(ctx context.Context,tx transaction)error{
 	old,err:=o.d.container(ctx,tx.Outgoing);if err!=nil{return err}
-	if err=replaceImageEnvironment(projectMount+"/.env",tx.TargetReference);err!=nil{return err}
+	if tx.Action!="restart"{if err=replaceImageEnvironment(projectMount+"/.env",tx.TargetReference);err!=nil{return err}}
 	policy:=old.HostConfig["RestartPolicy"];if policy==nil{policy=object{"Name":"unless-stopped"}}
 	// The incoming instance becomes restartable only after health checks.
 	// The startup gate still refuses an uncommitted candidate after a crash.
