@@ -312,7 +312,9 @@ def transition_embedded(root, target, tag):
             except (OSError, ValueError):
                 status = {}
             status.update(state="failed", message="Embedded transition did not complete.", error=str(error))
+            owner = status_path.stat() if status_path.exists() else status_path.parent.stat()
             atomic_bytes(status_path, (json.dumps(status) + "\n").encode())
+            os.chown(status_path, owner.st_uid, owner.st_gid)
         raise SystemExit(str(error))
 
 

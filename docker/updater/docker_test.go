@@ -38,3 +38,18 @@ func TestReplacementRejectsWrongMountAndEntrypoint(t *testing.T) {
 	c=containerFixture(old);c.Config["Entrypoint"]=[]any{"/bin/sh"}
 	if _,err:=replacementConfig(c,old,next,"transaction");err==nil{t.Fatal("custom entrypoint bypassed startup gate")}
 }
+
+func TestCompatibilityImageRequiresExplicitEmbeddedCapability(t *testing.T) {
+	old:=imageFixture("v1.8.3","a")
+	next:=imageFixture("v1.8.4","b")
+	c:=containerFixture(old)
+	asObject(next.Config["Labels"])[deploymentLabel]=compatibilityLabel
+	if supportsEmbedded(next.Config){t.Fatal("native-only image accepted as embedded")}
+	if _,err:=replacementConfig(c,old,next,"test");err==nil{t.Fatal("native-only replacement accepted")}
+	asObject(next.Config["Labels"])[compatibilityCapability]="dual"
+	if !supportsEmbedded(next.Config){t.Fatal("dual-mode image rejected")}
+	if _,err:=replacementConfig(c,old,next,"test");err!=nil{t.Fatal(err)}
+	asObject(c.Config["Labels"])[deploymentLabel]=compatibilityLabel
+	asObject(c.Config["Labels"])[compatibilityCapability]="dual"
+	if err:=validateDeployment(c);err!=nil{t.Fatal(err)}
+}

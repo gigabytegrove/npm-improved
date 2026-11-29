@@ -25,7 +25,7 @@ import urllib.request
 ROOT = Path("/opt/npm-improved")
 NAME = "npm-improved"
 IMAGE = "ghcr.io/gigabytegrove/npm-improved"
-VERSION = "v1.8.3"
+VERSION = "v1.8.4"
 LABEL = "io.gigabytegrove.npmi.deployment"
 ACTIVE = {"preflight", "pulling", "staging", "restarting", "verifying", "rolling_back"}
 INTERNAL_ENV = {"NPM_IMAGE", "NPM_HOST_PROJECT_DIR", "NPM_DOCKER_NETWORK_MODE",
@@ -666,7 +666,7 @@ def migrate(selected, from_native_updater=False):
             check_regular(request)
             request.unlink()
         # Old updater history cannot be used as an embedded rollback target.
-        atomic(ROOT / "data/update-status.json", (json.dumps({"state": "idle", "message": "Legacy updater retired by v1.8.3 transition."}) + "\n").encode())
+        atomic(ROOT / "data/update-status.json", (json.dumps({"state": "idle", "message": "Legacy updater retired by " + VERSION + " transition."}) + "\n").encode())
         owner = (ROOT / "data").stat()
         os.chown(ROOT / "data/update-status.json", owner.st_uid, owner.st_gid)
         atomic(ROOT / "compose.yaml", (json.dumps(candidate, indent=2) + "\n").encode())
