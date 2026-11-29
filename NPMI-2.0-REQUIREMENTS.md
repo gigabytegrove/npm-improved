@@ -463,15 +463,63 @@ Official technical references checked 2026-11-29:
 
 ### Q-007A — Scope of universal Docker support and platform capability differences
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A with additional binding requirements.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — All five architectures, maximum practical compatibility; full core functionality; platform-specific exceptions require explicit approval.
+- B — Three architectures initially, expand later with owner-approved release sequencing.
+- C — Universal compatibility without feature exceptions; unresolved technical limitations block release.
+- D — Custom compatibility requirements.
+
+Advice presented: a single application codebase and multiarchitecture image distribution covering AMD64, ARM64, ARMv7, PPC64LE and S390X offers broad practical Docker portability. Host-level capabilities that differ between environments require explicit owner-approved alternatives or exceptions, rather than a claim of identical functionality.
+
+#### Owner's verbatim answer
+
+> Q-007A — My decision: All five architectures, maximum practical compatibility
+> Additional binding requirements: I'd rather option for universal compatibility than targeted per OS/arch. Here and there fixes are fine, but the bulk majority of the code should be able to run regardless of the arch.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-011 | Official NPMi 2.0 release coverage MUST include linux/amd64, linux/arm64, linux/arm/v7, linux/ppc64le and linux/s390x, as applicable to supported Linux OS and Docker versions, in addition to the approved Docker Desktop Linux-container and compatible NAS environments. | Inspect public multiarchitecture manifest and architecture-specific artifacts; independently qualify native runtime execution on all five architectures. No three-architecture-only initial release is authorized. |
+| DEP-012 | The application MUST be designed for universal portability with the vast majority of its first-party source shared across supported architectures and operating environments. NPMi MUST NOT be implemented as separate architecture- or OS-specific application products or divergent feature forks. | Source tree, build matrix, dependency inventory and code review demonstrate one shared application architecture and implementation, with platform differences isolated and justified. |
+| DEP-013 | Targeted platform-specific fixes MAY be introduced where technically necessary for compatibility; they MUST be limited to the affected platform boundary and MUST NOT unnecessarily fork the core application, business logic, UI, database model, or configuration management. | Review each platform-specific source file, build constraint, conditional or package selection; document necessity, affected targets and tests proving common behavior elsewhere. |
+| DEP-014 | All approved environments MUST provide the full core NPMi application functionality. Where a platform cannot provide an approved host-level capability, an alternative or exception requires explicit owner approval before it is treated as acceptable; do not silently disable or omit a feature. | Feature-by-platform and network-mode qualification matrix identifies actual supported behavior, missing capabilities and linked owner decisions for exceptions. |
+| DEP-015 | Prefer portable dependencies, data formats and interfaces across all five architectures. Architecture-specific compilation, runtime package selection and narrowly scoped adapters are allowed where needed, but MUST NOT undermine universal application behavior or the approved dependency governance. | Cross-platform source and dependency audit, native runtime tests, portable data interchange tests, and documented treatment of word size, byte order, alignment and platform capabilities. |
+
+#### Scope, restrictions and operational implications
+
+- This decision expands DEP-006 to include PPC64LE and S390X; DEP-007–010 and DEP-001–005 remain binding. The previous three-architecture list is a subset, not an alternative release target.
+- Universal compatibility is the owner's objective; do not hardcode assumptions about x86, a particular host distribution, machine-specific paths, integer width, or little-endian operation. S390X requires particular care with byte order; ARMv7 requires care with 32-bit limits. These are engineering implications, not newly approved libraries or implementation techniques.
+- The same first-party application source and product features should run on the five approved architectures. Native binaries and container image digests will differ by architecture; this is not a violation of shared-source requirements.
+- The owner has allowed occasional compatibility fixes, not blanket permission to add third-party libraries, exclude platforms, or relax approved functionality. Exact percentage of shared code is not specified; do not invent a numeric threshold. Report and justify the size and purpose of platform-specific code.
+- Docker Desktop and NAS support remains subject to actual capability detection and qualification. No exception to core functionality or firewall/networking requirements is preapproved.
+- Additional CPU architectures beyond the five, Windows-native containers, minimum host/runtime versions and specific hardware/OS support boundaries remain OPEN.
+- Native POWER and IBM Z qualification infrastructure has not yet been established. Emulation or cross-compilation may supplement but cannot substitute for required native qualification under DEP-009. Lack of access is a release qualification blocker, not approval to omit the targets.
+- No application code, images, host configuration or runtime tests have been changed or executed by recording this decision.
+
+#### Required verification
+
+Build the same source revision for each architecture; inspect artifact provenance and manifest platform descriptors; run the approved core feature suite on native hardware or native-architecture virtual machines for each target. Exercise representative Desktop and NAS deployments and approved host/bridge modes as applicable. Test cross-architecture data and configuration portability using the later approved import, backup and NPMX contracts. Review architecture-specific code and ensure no unapproved feature differences. Publish the compatibility matrix, test evidence and any owner-approved exceptions before production qualification.
+
+### Q-008 — Installation and deployment experience
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should the broad full-support objective be applied where Docker supports additional CPU architectures or where platforms cannot provide identical host-level network capabilities?
+How should customers install NPMi 2.0 from its official prebuilt container images?
 
-- A — Qualify all architectures in the official Docker Engine installation matrix (AMD64, ARM64, ARMv7, PPC64LE and S390X, as applicable to supported OS versions) plus Docker Desktop Linux-container mode and compatible NAS environments. Require full core application functionality; platform-specific host capabilities may have explicitly owner-approved alternatives or exceptions only. Additional architectures outside that matrix are considered individually and require owner decisions.
-- B — Keep the three explicit option C image architectures as the initial release requirement, while treating all other Docker-capable architectures as a binding expansion objective. No claim of full universal support until qualified; the owner must approve the scope and release sequencing.
-- C — Require every approved feature, including native host-level firewall behavior, on every Docker-capable environment, with no platform exceptions; if technically impossible, release remains blocked until an owner-approved resolution exists.
-- D — Another explicitly specified compatibility scope, including any requirement for Windows-native containers, ARM variants below ARMv7 or other architectures.
+- A — Standard Docker Compose and docker run deployment only, with complete official examples and documented persistent storage, network modes and prerequisites. Customers create their deployments using their preferred Docker management tool.
+- B — A guided optional installer plus standard Docker Compose and docker run support. The installer automates deployment configuration and preflight, but does not become a mandatory runtime service or restrict portability. Both manual and guided paths deploy the same application image.
+- C — Mandatory NPMi installer that owns the deployment configuration and lifecycle; arbitrary manual Docker deployments are not an officially supported path.
+- D — Another explicitly specified installation model.
 
-Advice only: A is proposed for broad practical Docker support, with a full-feature core and transparent, separately approved alternatives for capabilities genuinely unavailable on particular platforms. This is not a request to accept reduced functionality without review. No additional architecture, exception, release scope or platform exclusion is approved by this proposal. Official Docker Engine architecture coverage is distribution-specific and does not imply universal hardware compatibility.
+Advice only: B offers an easy first installation while retaining standard Docker portability for servers, NAS platforms, Docker Desktop and existing container-management environments. Avoid requiring a particular distribution, shell or hardcoded host path for all installations; a platform-appropriate installer may be provided where practical, with documented Compose and docker run alternatives. The installation process should distinguish fresh deployment from migration and validate prerequisites rather than overwrite existing data. Exact installer formats, prompts, defaults, storage paths, privileges and in-app lifecycle management remain OPEN. No specific installer implementation or required host service is approved by this advice.
+
+Acceptance criteria: pending explicit owner choice. The approved deployment paths must use the same prebuilt application images, honor the single-container requirement, and be independently qualified on supported platforms. No source build may be required for normal installation under LOCK-004.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
