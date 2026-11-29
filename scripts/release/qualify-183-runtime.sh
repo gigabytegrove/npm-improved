@@ -389,7 +389,7 @@ p.write_text(json.dumps(doc));os.chmod(p,0o600)
     # /tmp file or earlier docker cp must survive a legacy container startup.
     transition="$WORK/dist/npm-improved-v1.8.3-transition.py"
     transition_hash=$(sha256sum "$transition" | cut -d ' ' -f 1)
-    cmp "$SOURCE/scripts/transition-to-embedded.py" "$transition"
+    cmp "${NPMI_TRANSITION_SOURCE:-$SOURCE/scripts/transition-to-embedded.py}" "$transition"
     docker exec -i "$LAB" python3 -c '
 import hashlib, sys, types
 source = sys.stdin.buffer.read()

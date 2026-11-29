@@ -256,8 +256,43 @@ try {
 } finally { await db().destroy(); }
 """
 
+# Historical S6 service PATH is initialized by /init, not docker exec.
+# Use the same environment loader as S6 overlay 3.2.3.0, without
+# depending on the with-contenv interpreter finding its own commands.
+DB_PROBE_LAUNCHER = r"""
+set -eu
+export PATH="/command:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+runner='
+set -eu
+node_path="$(command -v node)" || {
+    echo "NPMi database probe: Node unavailable in backend environment" >&2
+    exit 127
+}
+exec "$node_path" --input-type=module -e "$1"
+'
+if [ "${S6_KEEP_ENV:-0}" = 0 ]; then
+    envdir="$(command -v s6-envdir)" || {
+        echo "NPMi database probe: S6 environment loader unavailable" >&2
+        exit 127
+    }
+    test -d /run/s6/container_environment || {
+        echo "NPMi database probe: S6 container environment directory missing" >&2
+        exit 1
+    }
+    exec /usr/bin/env -i PATH="$PATH" "$envdir" -Lf -- /run/s6/container_environment \
+        /bin/bash -c "$runner" npmi-database-probe "$1"
+fi
+exec /bin/bash -c "$runner" npmi-database-probe "$1"
+"""
+
 def probe_database(cid):
-    result = output("docker", "exec", cid, "/command/with-contenv", "node", "--input-type=module", "-e", DB_PROBE, timeout=120)
+    probe = run("docker", "exec", "--user", "0:0", "--workdir", "/app", cid,
+                "/bin/bash", "-c", DB_PROBE_LAUNCHER, "npmi-database-probe", DB_PROBE,
+                capture=True, check=False, timeout=120)
+    require(probe.returncode == 0,
+            "Database probe failed (exit " + str(probe.returncode) + "): " +
+            (probe.stderr.strip()[-2000:] or "No stderr returned by Docker"))
+    result = probe.stdout
     records = [line.removeprefix("NPMI_DATABASE_PROBE=") for line in result.splitlines()
                if line.startswith("NPMI_DATABASE_PROBE=")]
     require(len(records) == 1, "Could not verify existing database configuration")
