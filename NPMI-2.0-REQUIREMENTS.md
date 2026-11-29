@@ -1304,16 +1304,68 @@ Qualify actual behavior of approved Advanced directives in their permitted conte
 
 ### Q-022 — Proxy access lists
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A, extended to permit multiple access lists on one host with alternative access grants. Cross-list deny and authentication conflict semantics remain OPEN in Q-022A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Retain complete familiar Access List functionality: reusable IPv4/IPv6 allow/deny rules, CIDRs, optional HTTP Basic Authentication, require-both or satisfy-either behavior within a list, association with compatible HTTP proxy hosts, clear default decisions and appropriate inheritance by custom locations.
+- B — IP and CIDR restrictions only.
+- C — Custom Access List requirements.
+
+Advice presented: preserve familiar reusable access lists without building an enterprise identity platform. Keep proxy access controls separate from the Admin account system, management trusted networks and host firewall. The illustrated configuration, example networks and credentials were not approved defaults.
+
+#### Owner's verbatim answer
+
+> Q-022 — My decision: Retain complete familiar Access List functionality
+> Additional binding requirements: I would like to be able to assign multiple access lists to hosts though too. So for example, if I have an inside list, and an outside list, and both need access to a host, I want to give both access.
+
+The owner explicitly requires many-to-many list assignments, including authorization of either of two independently permitted client groups on the same host. Requiring a client to satisfy every assigned list would fail this example. Do not infer that explicit deny rules, authentication requirements or malformed lists may be bypassed; their interactions require the focused decision in Q-022A.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-069 | NPMi MUST provide reusable HTTP proxy Access Lists with IPv4 and IPv6 address/CIDR allow and deny rules, clear effective default allow/deny behavior, and optional HTTP Basic Authentication using locally managed access-list credentials. | Create representative lists and verify actual allowed/denied requests, IPv4/IPv6 and CIDR matching, default decisions, authentication challenges and credential verification. |
+| PRX-070 | Each Access List MUST support selectable require-both and satisfy-either behavior when both network restrictions and HTTP Basic Authentication are configured. The list's internal policy MUST be evaluated according to the selected mode; do not conflate within-list conditions with between-list assignment semantics. | Exercise valid/invalid credentials from permitted and unpermitted addresses in both modes; compare actual access decisions and challenge behavior with the configured policy. |
+| PRX-071 | Access Lists MUST support many-to-many assignments: a list may be reused on multiple compatible HTTP proxy hosts, and a single compatible host MUST be able to reference multiple distinct Access Lists simultaneously. Operators MUST NOT have to duplicate rules or merge their Inside and Outside lists into a new combined list. | Create independent Inside and Outside lists, assign both to Host A, reuse Inside on Host B, and verify persistent assignments and actual traffic behavior for each host. |
+| PRX-072 | Multi-list assignments MUST support alternative access grants. In the owner's Inside/Outside example, a client permitted by either list's network policy MUST be able to access the host when its applicable requirements are satisfied and no subsequently approved overriding restriction applies. A client MUST NOT be required to match both disjoint permitted networks. A client authorized by neither list MUST NOT gain access merely because multiple lists are attached. | With disjoint test CIDRs and no explicit cross-list deny conflict or extra authentication requirement, verify an Inside client and an Outside client are both permitted on Host A, a third client is denied, and Outside is denied on Host B when only Inside is assigned. Repeat with IPv6. |
+| PRX-073 | The effective multi-list policy MUST be deterministic, understandable, and enforceable. Explicit denies, default/no-match outcomes, list-specific credentials, mixed authentication modes and conflicting rules MUST have an explicitly approved composition policy before implementation; list ordering MUST NOT silently create an unapproved authorization outcome. | After Q-022A and any material follow-up approval, test overlapping CIDRs, explicit denies versus grants, unmatched clients, mixed credential/network policies, duplicate assignments and ordering changes; verify actual outcomes against the documented policy. |
+| PRX-074 | NPMi MUST allow administrators to view, add and remove multiple Access List assignments on a host using straightforward native controls. Referenced list edits MUST update all affected hosts through the approved validated activation workflow without requiring individual manual Apply actions. Deletion or disabling of a referenced list MUST NOT silently make a protected host public. | Assign, remove, edit and reuse lists; exercise referenced-list deletion, failed activation and concurrent changes; verify consistent effective protection, actionable diagnostics and known-good recovery. Exact deletion and empty-assignment handling remain OPEN. |
+| PRX-075 | Applicable custom locations MUST inherit parent host Access List protection under PRX-028. Access Lists MUST honor the approved source-address trust policy, distinguish actual peers from trusted forwarded identities, and MUST NOT allow spoofed headers to bypass protection. | Request protected main and custom paths from allowed and denied IPv4/IPv6 sources; exercise direct and trusted-proxy traffic, forged headers, and applicable host/bridge source-visibility limitations. |
+| PRX-076 | Access-list credentials MUST be protected, separate from Admin authentication, and never exposed in ordinary diagnostics or readback. NPMi MUST communicate the risks of sending Basic Authentication credentials over plaintext HTTP. Exact credential hashing/storage, TLS policy and challenge semantics remain OPEN. | Inspect credential storage, logs and API responses; test authorized credential management and authentication behavior, including plaintext-use warnings and later approved TLS enforcement. |
+| PRX-077 | Access List configuration and assignments MUST use immediate validated Save and Apply, preserve last known-good protection on failure, support approved legacy migration and remain within GOV-002. No enterprise identity provider, arbitrary policy language, permanent additional container or mandatory access-list configuration for ordinary public hosts is authorized. | Exercise public hosts and protected hosts, invalid policies, failed activation, persistent assignments, migration of existing single-list associations and dependency/runtime inventory. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved with the explicit many-to-many extension. Option B is not approved.
+- A list's internal require-both/satisfy-either setting is distinct from composing multiple lists on the same host. A global satisfy-any switch must not accidentally mix conditions from separate lists to grant access that no individual list authorizes.
+- A default deny or no-match result from an Inside allowlist must not automatically invalidate an independent Outside grant in the owner's example. Explicit deny rules that overlap an independent grant are a separate question.
+- Multiple assignments are a functional requirement, not approval of concatenating NGINX allow/deny directives or multiple independent auth files without examining their actual semantics. NGINX access rules, Basic Authentication and satisfy behavior do not by themselves establish arbitrary reusable policy composition. The actual implementation must be qualified and remain within the first-party single-container architecture and selective privilege policy.
+- No LDAP, SAML, OIDC, external identity provider, nested lists, group hierarchy, general policy scripting or independently deployed authorization service is approved.
+- Exact rule ordering within a list, explicit cross-list deny precedence, Basic Authentication credential combination and challenge behavior, hashing/storage, TLS handling, referenced-list removal, authorization granularity and migration mapping remain OPEN where material. Avoid unnecessary per-host policy modes under GOV-002.
+- No application code, credentials, live access rules, NGINX configuration, deployment or runtime tests have been changed.
+
+#### Required verification
+
+Qualify the familiar single-list functionality, internal require-both/satisfy-either behavior and multi-list assignments with real HTTP/HTTPS requests. Include the owner's disjoint Inside/Outside scenario, a host reusing only one list, an unmatched source, IPv4/IPv6, applicable custom-location inheritance, trusted forwarding and spoofing resistance. After the remaining composition policy is approved, exercise explicit deny conflicts and mixed authentication cases. Verify changes propagate to all referencing hosts through validated activation, persistence, failure recovery and legacy migration. Record actual authorization decisions and status codes; UI assignment alone does not prove enforcement.
+
+### Q-022A — Multiple Access Lists: grant and deny precedence
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-What functionality should NPMi provide through its familiar reusable HTTP proxy Access Lists?
+When multiple Access Lists are assigned to the same host, how should an explicit network deny in one list interact with a grant in another?
 
-- A — Familiar reusable access lists: allow/deny client IPv4 and IPv6 addresses or CIDR ranges, optional HTTP Basic Authentication with locally managed access-list credentials, and selectable require-both or satisfy-either behavior when both IP restrictions and authentication are configured. Allow association with multiple compatible HTTP proxy hosts, including clear default allow/deny behavior and inheritance by custom locations. Keep ordinary public proxy hosts easy to configure without an access list. Protect credentials and use the approved source-address trust policy.
-- B — IP/CIDR access lists only, without native HTTP Basic Authentication. Legacy credential-based lists and behavior would require explicit migration resolution.
-- C — Another explicitly specified access-list scope.
+- A — Any assigned list may grant access if that list's own network/authentication conditions are satisfied, but an applicable explicit deny rule in any assigned list takes precedence across the assignment. A default/no-match deny is not a global veto. If no list grants access, deny. This prevents an explicit block from being bypassed by another list while permitting the owner's Inside/Outside scenario.
+- B — Any assigned list may grant access if that list's own network/authentication conditions are satisfied; an explicit deny in a different list does not veto that independent grant. A deny affects only its own list. If no list grants access, deny. This treats each list as an independent alternative authorization path but permits a separate list to override a deny.
+- C — Another explicitly specified composition policy.
 
-Advice only: A is recommended because it preserves familiar NPM/NPMi functionality and lets an administrator protect a private web service without implementing authentication in that application. Reusable lists avoid duplicate policy configuration. Basic Authentication is not single sign-on, a replacement for the Admin account system or suitable for sending credentials over unencrypted public connections. Explicitly warn about plaintext use; exact TLS enforcement, credential storage, rule ordering, default outcomes, challenge behavior and authorization remain OPEN where necessary. No LDAP, SAML/OIDC, external identity provider, group hierarchy, arbitrary policy language or comprehensive identity platform is proposed. Access Lists are separate from management trusted networks, host firewall and traffic abuse/rate-limit controls. GOV-002 applies.
+Both A and B preserve independent evaluation of each list's internal require-both or satisfy-either setting. Conditions and credentials from different lists must not be combined to fabricate a grant. Neither option treats implicit/default denial in one list as a veto over an independent grant. No attached-list ordering dependency or additional per-host policy mode is proposed. Exact identification of an explicit matching deny under within-list rule ordering, including how it interacts with a list's satisfy-either authentication setting, must remain deterministic and be resolved before implementation. The question is about cross-list precedence; it does not silently change the already approved internal single-list behavior.
 
-Acceptance criteria: pending explicit owner choice. Test actual allowed and denied IPv4/IPv6 requests, trusted source identity and spoofed forwarding headers, credential challenges and verification if approved, selected combination behavior, reusable list changes, custom-location inheritance and preservation of known-good configuration. No implementation is authorized.
+Advice only: A is recommended as a simple fail-closed cross-list rule where explicit blocks must remain effective across alternative grants. B may be preferred if lists are intended as completely independent access paths. In either case, keep default/no-match denial separate from a deliberate deny rule so that disjoint Inside and Outside allowlists work as requested. Example: Inside permits 192.168.0.0/24; Outside permits 203.0.113.0/24. A client in either permitted network is granted in the absence of an overriding restriction. If a separate explicit block matches one of those clients, A denies and B may grant through its other list. These addresses are illustrative only. No runtime authorization mechanism, additional list type or dependency is approved by this advice.
+
+Acceptance criteria: pending owner choice. Test disjoint grants, no matching grant, overlapping rules and explicit cross-list denial, credentials, internal require-both/satisfy-either policies, and assignment order independence. Verify actual access decisions and no weakening of inherited security. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
