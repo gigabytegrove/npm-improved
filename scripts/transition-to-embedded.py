@@ -5,7 +5,6 @@ No service, watcher, timer, additional container or host updater is installed.
 The old installation is retained until health, data and identity are verified.
 """
 import argparse
-import contextlib
 import fcntl
 import hashlib
 import http.client
@@ -13,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import socket
 import sqlite3
 import stat
@@ -105,7 +103,7 @@ def candidate_model(raw, resolved, old):
         new.pop(key, None)
     deps = new.pop("depends_on", {}) or {}
     require(not (set(deps) - {"firewall"}), "Unexpected dependency")
-    new.update(container_name=NAME, network_mode="host", image="\${NPM_IMAGE}")
+    new.update(container_name=NAME, network_mode="host", image="${NPM_IMAGE}")
     new["cap_add"] = list(dict.fromkeys([*(new.get("cap_add") or []), "NET_ADMIN"]))
     new["environment"] = environment(new)
     new["environment"].update(NPM_DOCKER_NETWORK_MODE="host",
@@ -263,6 +261,96 @@ def resolve_release():
     require(len(matches) >= 1, "Image does not have an immutable registry digest")
     return matches[0]
 
+class DockerConnection(http.client.HTTPConnection):
+    def __init__(self):
+        super().__init__("localhost", timeout=90)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect("/var/run/docker.sock")
+
+
+def engine(method, path, payload=None):
+    conn = DockerConnection()
+    try:
+        data = None if payload is None else json.dumps(payload).encode()
+        conn.request(method, path, body=data, headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read(8 * 1024 * 1024)
+        require(200 <= response.status < 300,
+                "Docker Engine request failed: " + method + " " + path.split("?")[0] + " (" + str(response.status) + ")")
+        return json.loads(raw) if raw else None
+    finally:
+        conn.close()
+
+
+def create_payload(old, old_image, new_image, app, root, token):
+    old_cfg, old_defaults, new_defaults = old["Config"], old_image["Config"], new_image["Config"]
+    require(all(old_cfg.get(k) == old_defaults.get(k) for k in ("Entrypoint", "Cmd")),
+            "Custom entrypoint or command would bypass the incoming startup gate")
+    config = {k: v for k, v in old_cfg.items()
+              if k not in {"Image", "Env", "Labels", "Hostname", "Entrypoint", "Cmd", "Healthcheck", "ExposedPorts", "Volumes"}
+              and v != old_defaults.get(k)}
+    hostname = old_cfg.get("Hostname")
+    if hostname and hostname not in (old["Id"], old["Id"][:12]):
+        config["Hostname"] = hostname
+    current_env = environment({"environment": old_cfg.get("Env")})
+    defaults = environment({"environment": old_defaults.get("Env")})
+    env = environment({"environment": new_defaults.get("Env")})
+    for key, value in current_env.items():
+        if key not in {"NPM_BUILD_VERSION", "NPM_BUILD_DATE", "NPM_BUILD_COMMIT", "NPMI_REPLACEMENT_ID", "NPMI_LEGACY_TRANSITION_ID"}:
+            if key not in defaults or defaults[key] != value:
+                env[key] = replace_root(value, root)
+    env.update({k: v for k, v in environment(app).items() if v is not None})
+    env["NPMI_LEGACY_TRANSITION_ID"] = token
+    config["Env"] = [f"{k}={v}" for k, v in env.items()]
+    metadata = dict(new_defaults.get("Labels") or {})
+    for key, value in (old_cfg.get("Labels") or {}).items():
+        if not key.startswith(("org.opencontainers.image.", "io.gigabytegrove.npmi.", "com.docker.compose.")):
+            metadata[key] = value
+    metadata.update({
+        "com.docker.compose.project": NAME,
+        "com.docker.compose.service": "app",
+        "com.docker.compose.project.working_dir": str(ROOT),
+        "com.docker.compose.project.config_files": str(ROOT / "compose.yaml"),
+        "com.docker.compose.container-number": "1",
+        "com.docker.compose.oneoff": "False",
+        "com.docker.compose.image": new_image["Id"],
+        "io.gigabytegrove.npmi.legacy-transition": token,
+    })
+    config.update(Image=new_image["Id"], Labels=metadata,
+                  Healthcheck={"Test": ["CMD", "/usr/bin/check-health"], "Interval": 10_000_000_000,
+                               "Timeout": 8_000_000_000, "Retries": 12, "StartPeriod": 30_000_000_000})
+    host = dict(old["HostConfig"])
+    require(not host.get("AutoRemove") and host.get("PidMode") != "host" and not host.get("Links"),
+            "Unsupported legacy container isolation settings")
+    for key in ("ContainerIDFile", "Binds", "Mounts", "PortBindings", "PublishAllPorts", "Links", "NetworkMode"):
+        host.pop(key, None)
+    mounts = []
+    for volume in app.get("volumes", []):
+        options = volume.get("bind") or {}
+        require(set(options) <= {"create_host_path", "propagation", "selinux"}, "Unsupported bind mount options")
+        require(not options.get("selinux"), "SELinux relabeling requires an explicit host migration")
+        bind_options = {}
+        if options.get("propagation"):
+            bind_options["Propagation"] = options["propagation"]
+        mounts.append({"Type": "bind", "Source": volume["source"], "Target": volume["target"],
+                       "ReadOnly": bool(volume.get("read_only")), "BindOptions": bind_options})
+    host.update(NetworkMode="host", Mounts=mounts, PortBindings={}, PublishAllPorts=False,
+                CapAdd=list(dict.fromkeys([*(host.get("CapAdd") or []), "NET_ADMIN"])),
+                RestartPolicy={"Name": "no", "MaximumRetryCount": 0}, AutoRemove=False)
+    config["HostConfig"] = host
+    return config
+
+
+def find_candidate(token):
+    found = output("docker", "ps", "-aq", "--no-trunc", "--filter",
+                   "label=io.gigabytegrove.npmi.legacy-transition=" + token).splitlines()
+    require(len(found) <= 1, "More than one migration candidate")
+    return found[0] if found else None
+
+
 def discover(selected):
     if selected:
         return inspect(selected)
@@ -329,6 +417,9 @@ def migrate(selected):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 3000))
     image = resolve_release()
+    old_image = json.loads(output("docker", "image", "inspect", c["Image"]))[0]
+    new_image = json.loads(output("docker", "image", "inspect", image))[0]
+    token = os.urandom(16).hex()
     unit, watchers, jobs = units_for(old)
     has_systemd = Path("/run/systemd/system").is_dir()
     active_watchers = [w for w in watchers if has_systemd and systemd_active(w)]
@@ -344,7 +435,7 @@ def migrate(selected):
     old_name = c["Name"].lstrip("/")
     running = [x["Id"] for x in others if x["State"]["Running"]] + [c["Id"]]
     stopped = []
-    moved = changed = renamed = committed = False
+    changed = renamed = committed = False
     try:
         if active_watchers:
             run("systemctl", "stop", *active_watchers)
@@ -358,7 +449,6 @@ def migrate(selected):
         print("Verified recovery archive:", recovery, flush=True)
         if old != ROOT:
             old.rename(ROOT)
-            moved = True
         changed = True
         os.chown(ROOT, 0, 0)
         os.chmod(ROOT, 0o700)
@@ -379,23 +469,28 @@ def migrate(selected):
         b = environment(app)
         require({k: replace_root(v, old) for k, v in a.items() if k not in INTERNAL_ENV} ==
                 {k: v for k, v in b.items() if k not in INTERNAL_ENV}, "Unrelated environment changed")
-        # Old Compose labels might match the new project; use a direct create
-        # with a temporary unique project name label? Never allow Compose to
-        # remove the retained old application. Docker rename alone is not enough.
-        if project == NAME:
-            # Docker Compose would recreate an app with the same project/service
-            # labels, deleting the only intact old container before verification.
-            raise RuntimeError("Same-project replacement requires the direct Docker create transition")
+        payload = create_payload(c, old_image, new_image, app, old, token)
+        atomic(ROOT / ".npmi-legacy-transition.json", json.dumps({"id": token}).encode())
         if old_name == NAME:
             run("docker", "rename", c["Id"], NAME + "-legacy-" + c["Id"][:12])
             renamed = True
-        run(*compose(ROOT, NAME, [ROOT / "compose.yaml"], ROOT / ".env", "up", "-d", "--no-build",
-                     "--pull", "never", "app"), timeout=180)
+        # A direct Docker Engine create avoids Compose deleting the old
+        # container merely because its project/service labels are identical.
+        created = engine("POST", "/containers/create?name=" + NAME, payload)
+        new_id = created["Id"]
+        require(re.fullmatch(r"[a-f0-9]{64}", new_id), "Invalid replacement identity")
+        run("docker", "start", new_id)
         new = inspect(NAME)
         require(new["Id"] != c["Id"] and labels(new).get(LABEL) == "self-contained-host", "Wrong replacement container")
         health(new["Id"], VERSION, embedded=True)
         verify_identity(before, identity(ROOT, dbfile))
+        # The candidate cannot accept mutation APIs before this point. Enable
+        # automatic restarts and publish the commit before releasing it.
+        policy = c["HostConfig"].get("RestartPolicy") or {"Name": "unless-stopped"}
+        engine("POST", "/containers/" + new["Id"] + "/update", {"RestartPolicy": policy})
+        (ROOT / ".npmi-legacy-transition.json").unlink()
         committed = True
+        run("docker", "exec", new["Id"], "touch", "/run/npm-improved/activation-ready")
         run("docker", "rm", c["Id"], *(x["Id"] for x in others))
         if has_systemd:
             run("systemctl", "disable", "--now", *watchers, check=False)
@@ -414,9 +509,10 @@ def migrate(selected):
     except BaseException:
         if not committed:
             print("Restoring the original application", file=sys.stderr, flush=True)
-            for cid in project_ids(NAME):
-                if cid not in ids:
-                    run("docker", "rm", "-f", cid)
+            replacement = find_candidate(token)
+            if replacement:
+                require(replacement not in ids, "Refusing to remove the original application")
+                run("docker", "rm", "-f", replacement)
             if changed:
                 # Retain the failed replacement in a private temporary path.
                 # Never delete data before the original archive is restored.

@@ -419,7 +419,14 @@ func markActivated()error{
 func startupGate()error{
 	if _,err:=os.Lstat(projectMount);errors.Is(err,os.ErrNotExist){return markActivated()}
 	tx,err:=loadJournal();if err!=nil{return err}
-	if tx==nil{return markActivated()}
+	if tx==nil{
+		var legacy struct { ID string `json:"id"` }
+		err:=readJSONFile(projectMount+"/.npmi-legacy-transition.json",&legacy,true)
+		if errors.Is(err,os.ErrNotExist){return markActivated()}
+		if err!=nil{return err}
+		if !txPattern.MatchString(legacy.ID)||legacy.ID!=os.Getenv("NPMI_LEGACY_TRANSITION_ID"){return errors.New("legacy transition ownership mismatch")}
+		return removeIfExists(activationPath)
+	}
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Minute);defer cancel()
 	d,err:=openEngine(ctx);if err!=nil{return err}
 	self,err:=identify(ctx,d,tx);if err!=nil{return err}

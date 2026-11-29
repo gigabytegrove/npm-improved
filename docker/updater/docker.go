@@ -277,7 +277,7 @@ func replacementConfig(old containerInfo, oldImage,newImage imageInfo,tx string)
 	before:=envMap(oldImage.Config["Env"])
 	after:=envMap(newImage.Config["Env"])
 	for k,v:=range envMap(old.Config["Env"]) {
-		if k=="NPM_BUILD_VERSION" || k=="NPM_BUILD_COMMIT" || k=="NPM_BUILD_DATE" || k==replacementEnv {continue}
+		if k=="NPM_BUILD_VERSION" || k=="NPM_BUILD_COMMIT" || k=="NPM_BUILD_DATE" || (k==replacementEnv || k=="NPMI_LEGACY_TRANSITION_ID") {continue}
 		if orig,exists:=before[k];!exists || orig!=v {after[k]=v}
 	}
 	after[replacementEnv]=tx
