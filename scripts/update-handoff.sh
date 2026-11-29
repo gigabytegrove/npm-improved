@@ -46,8 +46,10 @@ EOF
 }
 
 verify_integrated_image() {
-  [ "$(docker image inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$1")" = "single-container-host" ] &&
-  [ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$1")" -le 100 ]
+  kind="$(docker image inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$1")" || return 1
+  case "$kind" in single-container-host|self-contained-host) ;; *) return 1;; esac
+  layers="$(docker image inspect --format '{{len .RootFS.Layers}}' "$1")" || return 1
+  [ "$layers" -gt 0 ] && [ "$layers" -le 100 ]
 }
 
 is_prerelease() {
@@ -454,6 +456,14 @@ case "$ACTION" in
     if [ "$INTEGRATED" -eq 1 ] && ! verify_integrated_image "$TARGET_IMAGE"; then
       write_status "failed" "Update image rejected." "The release is not a bounded, integrated NPMi image." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
       exit 1
+    fi
+
+    # A true embedded-only image needs its own transactional transition,
+    # not a legacy Compose recreation. Dual-mode images stay native here.
+    if [ "$INTEGRATED" -eq 1 ] &&
+       [ "$(docker image inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$TARGET_IMAGE")" = self-contained-host ]; then
+      write_status "staging" "Preparing the verified embedded updater transition."
+      exec python3 "$DISPATCH" --transition-embedded "$ROOT" "$TARGET_IMAGE" "$TARGET_VERSION"
     fi
 
 		TARGET_DIGEST="$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}' "$TARGET_IMAGE" 2>/dev/null || true)"

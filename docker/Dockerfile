@@ -166,4 +166,5 @@ LABEL org.label-schema.license="MIT" \
       org.opencontainers.image.revision="${BUILD_COMMIT}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.source="https://github.com/gigabytegrove/npm-improved" \
-      io.gigabytegrove.npmi.deployment="self-contained-host"
+      io.gigabytegrove.npmi.deployment="single-container-host" \
+      io.gigabytegrove.npmi.updater-compatibility="dual"

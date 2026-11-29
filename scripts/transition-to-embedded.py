@@ -342,7 +342,18 @@ def units_for(root):
     return unit, [unit + ".path", unit + "-maintenance.timer"], [unit + ".service", unit + "-maintenance.service"]
 
 def systemd_active(unit):
-    return run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0
+    state = run("systemctl", "show", "--property=ActiveState", "--value", unit, capture=True, check=False)
+    return state.returncode == 0 and state.stdout.strip() in {"active", "activating", "reloading", "deactivating"}
+
+
+def own_native_job(unit):
+    job = unit + ".service"
+    require(Path("/run/systemd/system").is_dir(), "Native handoff requires systemd")
+    group = output("systemctl", "show", "--property=ControlGroup", "--value", job)
+    require(group.startswith("/") and group != "/", "Native updater service has no control group")
+    paths = [row.split(":", 2)[-1] for row in Path("/proc/self/cgroup").read_text().splitlines()]
+    require(any(path == group or path.startswith(group + "/") for path in paths), "Transition is not running inside the authorized native updater service")
+    return job
 
 def resolve_release():
     req = urllib.request.Request("https://api.github.com/repos/gigabytegrove/npm-improved/releases/tags/" + VERSION,
@@ -508,7 +519,7 @@ def discover(selected):
     require(len(candidates) == 1, "Expected exactly one running NPMi deployment; use --container to select one")
     return candidates[0]
 
-def migrate(selected):
+def migrate(selected, from_native_updater=False):
     require(os.geteuid() == 0, "Run as root")
     os.umask(0o077)
     c = discover(selected)
@@ -603,7 +614,9 @@ def migrate(selected):
     unit, watchers, jobs = units_for(old)
     has_systemd = Path("/run/systemd/system").is_dir()
     active_watchers = [w for w in watchers if has_systemd and systemd_active(w)]
-    require(not any(has_systemd and systemd_active(j) for j in jobs), "An existing updater job is active")
+    own_job = own_native_job(unit) if from_native_updater else None
+    other_jobs = [j for j in jobs if j != own_job]
+    require(not any(has_systemd and systemd_active(j) for j in other_jobs), "An existing updater job is active")
     # The retired updater may have left a queued request or preflight status
     # even though no service is executing it. Cancel only after the watchers
     # are stopped and the original request is safely in the recovery archive.
@@ -627,7 +640,7 @@ def migrate(selected):
     try:
         if active_watchers:
             run("systemctl", "stop", *active_watchers)
-        require(not any(has_systemd and systemd_active(j) for j in jobs), "An updater job began during preflight")
+        require(not any(has_systemd and systemd_active(j) for j in other_jobs), "An updater job began during preflight")
         for cid in running:
             run("docker", "stop", "-t", "30", cid, timeout=90)
             stopped.append(cid)
@@ -649,6 +662,9 @@ def migrate(selected):
             os.chown(checkpoint, owner.st_uid, owner.st_gid)
         for name in ("host-update-request.json", "embedded-update-request.json"):
             (ROOT / "data" / name).unlink(missing_ok=True)
+        for request in (ROOT / "data").glob(".host-update-processing-*.json"):
+            check_regular(request)
+            request.unlink()
         # Old updater history cannot be used as an embedded rollback target.
         atomic(ROOT / "data/update-status.json", (json.dumps({"state": "idle", "message": "Legacy updater retired by v1.8.3 transition."}) + "\n").encode())
         owner = (ROOT / "data").stat()
@@ -733,7 +749,7 @@ def migrate(selected):
             for name in watchers + jobs:
                 (Path("/etc/systemd/system") / name).unlink(missing_ok=True)
             run("systemctl", "daemon-reload")
-            require(not any(systemd_active(w) for w in watchers + jobs),
+            require(not any(systemd_active(w) for w in watchers + other_jobs),
                     "Legacy host updater still active; cleanup not complete")
         binroot = Path("/usr/local/libexec/npm-improved") / unit.rsplit("-", 1)[1]
         if binroot.is_dir() and not binroot.is_symlink():
@@ -819,11 +835,14 @@ def migrate(selected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--container", help="Existing NPMi container name or ID")
+    parser.add_argument("--from-native-updater", action="store_true")
+    parser.add_argument("--target-version", default=VERSION)
     args = parser.parse_args()
+    require(args.target_version == VERSION, "Transition utility does not match the requested release")
     lock = os.open("/run/lock/npm-improved-transition.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        migrate(args.container)
+        migrate(args.container, from_native_updater=args.from_native_updater)
     finally:
         os.close(lock)
 

@@ -21,6 +21,9 @@ const STATUS_FILE = "/data/update-status.json";
 const AUDIT_MARKER_FILE = "/data/update-audit-marker.json";
 const EMBEDDED_READY_FILE = "/run/npm-improved/embedded-updater-ready.json";
 const EMBEDDED_REQUEST_FILE = "/data/embedded-update-request.json";
+const HOST_REQUEST_FILE = "/data/host-update-request.json";
+const HOST_READY_FILE = "/data/host-updater-ready.json";
+const HOST_MAINTENANCE_FILE = "/data/host-updater-maintenance.json";
 const NPMX_IDENTITY_CHECKPOINT_FILE = "/data/npmx-update-identity-checkpoint.json";
 const NPMX_SECRET_FILE = "/data/cluster-secret";
 const OFFICIAL_IMAGE_PREFIX = "ghcr.io/gigabytegrove/npm-improved:";
@@ -103,7 +106,53 @@ const configuredMode = () => {
 	return VALID_MODES.has(mode) ? mode : "sqlite";
 };
 
+const nativeCapabilities = () => {
+	const projectDir = (process.env.NPM_HOST_PROJECT_DIR || "").trim();
+	const ready = readJsonFile(HOST_READY_FILE, null);
+	const hostReady = ready?.mode === "native-host-service" && ready.project_dir === projectDir && projectDir !== "";
+	const maintenance = readJsonFile(HOST_MAINTENANCE_FILE, null);
+	const maintained = ready?.maintenance === "automatic" && Number(ready?.protocol) >= 1;
+	const prereleaseSupported = hostReady && Number(ready?.protocol) >= 2;
+	const maintenanceRetry = maintenance?.status === "failed";
+	const maintenanceTimeout = /timed out|timeout|time limit/i.test(String(maintenance?.error || ""));
+	const maintenanceSummary = maintenanceRetry
+		? maintenanceTimeout
+			? "A routine host updater refresh took longer than expected. NPM Improved remains online; the scheduled maintenance task will retry."
+			: "A routine host updater refresh could not complete. NPM Improved remains online; maintenance will retry automatically."
+		: null;
+
+	return {
+		enabled: hostReady,
+		docker_socket_available: false,
+		host_project_configured: projectDir !== "",
+		host_project_dir: projectDir || null,
+		deployment_mode: configuredMode(),
+		helper_image: null,
+		handoff_source: "native-host-service",
+		host_service_installed: hostReady,
+		host_updater_version: hostReady ? (ready?.component_version || "legacy") : null,
+		host_updater_automatic_maintenance: hostReady && maintained,
+		host_updater_prerelease_support: prereleaseSupported,
+		host_updater_maintenance_state: maintenanceRetry ? "retry_scheduled" : "current",
+		host_updater_maintenance_summary: maintenanceSummary,
+		// Keep the legacy property for older clients, but never expose command
+		// arguments, temporary paths, subprocess tracebacks, or raw timeouts.
+		host_updater_maintenance_error: maintenanceSummary,
+		reason: projectDir === ""
+			? "The installed deployment is missing NPM_HOST_PROJECT_DIR. Use the supported NPMi installer to configure native updates."
+			: !hostReady
+				? "This deployment was not bootstrapped by the NPMi host installer. Run the supported host installer once; routine app and host-updater updates are automatic afterward."
+				: null,
+	};
+};
+
+// Prefer the embedded contract whenever its project bind is present.
+ // Never silently fall back to a stale native marker after an embedded failure.
+const usesNativeUpdater = () => !fs.existsSync("/run/npm-improved/project");
+const requestFile = () => usesNativeUpdater() ? HOST_REQUEST_FILE : EMBEDDED_REQUEST_FILE;
+
 const capabilities = () => {
+	if (usesNativeUpdater()) return nativeCapabilities();
 	const projectDir = (process.env.NPM_HOST_PROJECT_DIR || "").trim();
 	const ready = readJsonFile(EMBEDDED_READY_FILE, null);
 	const age = Date.now() - Date.parse(ready?.checkedAt || "");
@@ -255,27 +304,27 @@ const verifyCurrentPassword = async (access, password) => {
 const launchHandoff = async ({ action, targetImage, sourceVersion, targetVersion, initiatedBy, channel = "stable", reinstall = false }) => {
 	const caps = capabilities();
 	if (!caps.enabled) {
-		throw new errs.ValidationError(caps.reason || "The embedded updater is unavailable.");
+		throw new errs.ValidationError(caps.reason || "The configured updater is unavailable.");
 	}
-	if (fs.existsSync(EMBEDDED_REQUEST_FILE)) {
-		throw new errs.ValidationError("An embedded update request is already queued.");
+	if (fs.existsSync(requestFile())) {
+		throw new errs.ValidationError("An update request is already queued.");
 	}
 	const request = {
 		project_dir: caps.host_project_dir,
 		action,
 		target_image: targetImage || "",
 		mode: caps.deployment_mode,
-		source_version: parseReleaseVersion(sourceVersion)?.tag || "",
-		target_version: parseReleaseVersion(targetVersion)?.tag || "",
+		source_version: usesNativeUpdater() ? sourceVersion || "unknown" : parseReleaseVersion(sourceVersion)?.tag || "",
+		target_version: usesNativeUpdater() ? targetVersion || "unknown" : parseReleaseVersion(targetVersion)?.tag || "",
 		database_engine: getDatabaseRuntime().engine,
 		channel,
-		initiated_by: String(initiatedBy || ""),
+		initiated_by: String(initiatedBy === "npmx-authenticated-pairing" && usesNativeUpdater() ? "0" : initiatedBy || ""),
 		reinstall: Boolean(reinstall),
 	};
 	// The embedded updater must never start without a durable local identity checkpoint.
 	await recordClusterIdentityCheckpoint();
-	writeJsonFile(EMBEDDED_REQUEST_FILE, request);
-	return { handoff_source: "embedded", queued: true };
+	writeJsonFile(requestFile(), request);
+	return { handoff_source: caps.handoff_source, queued: true };
 };
 
 const startReleaseOperation = async (access, release, password, { reinstall = false } = {}) => {
@@ -462,7 +511,7 @@ const rollback = async (access, password) => {
 	assertIdle();
 	await verifyOperationalSafety(access);
 	const caps = capabilities();
-	if (!caps.enabled) throw new errs.ValidationError(caps.reason || "The embedded updater is unavailable.");
+	if (!caps.enabled) throw new errs.ValidationError(caps.reason || "The configured updater is unavailable.");
 
 	const status = getStatus();
 	const initiatedBy = access.token.getUserId(0);
@@ -508,9 +557,9 @@ const rollback = async (access, password) => {
 		});
 		return { ...getStatus(), host_service: hostService };
 	} catch (err) {
-		if (!fs.existsSync(EMBEDDED_REQUEST_FILE)) {
+		if (!fs.existsSync(requestFile())) {
 			writeJsonFile(STATUS_FILE, { ...getStatus(), state: "failed", completed_at: now(),
-				message: "The embedded operation could not be started.", error: err.message || String(err) });
+				message: "The update operation could not be started.", error: err.message || String(err) });
 		}
 		throw err;
 	}
@@ -522,7 +571,7 @@ const restart = async (access, password) => {
 	assertIdle();
 	await verifyOperationalSafety(access);
 	const caps = capabilities();
-	if (!caps.enabled) throw new errs.ValidationError(caps.reason || "The embedded updater is unavailable.");
+	if (!caps.enabled) throw new errs.ValidationError(caps.reason || "The configured updater is unavailable.");
 
 	const sourceVersion = process.env.NPM_BUILD_VERSION || "unknown";
 	const initiatedBy = access.token.getUserId(0);
@@ -554,9 +603,9 @@ const restart = async (access, password) => {
 		});
 		return { ...getStatus(), host_service: hostService };
 	} catch (err) {
-		if (!fs.existsSync(EMBEDDED_REQUEST_FILE)) {
+		if (!fs.existsSync(requestFile())) {
 			writeJsonFile(STATUS_FILE, { ...getStatus(), state: "failed", completed_at: now(),
-				message: "The embedded operation could not be started.", error: err.message || String(err) });
+				message: "The update operation could not be started.", error: err.message || String(err) });
 		}
 		throw err;
 	}

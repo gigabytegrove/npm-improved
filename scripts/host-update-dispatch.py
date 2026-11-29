@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """systemd-launched, root-owned in-place updater. Creates NO containers."""
 import fcntl
+import hashlib
+from urllib.request import Request, urlopen
 import copy
 import socket
 import tempfile
@@ -250,6 +252,70 @@ def restore_host_compose(compose_file, expected_image):
                     "1" if state["old_host"] else "0", "1" if state["db_changed"] else "0")))
 
 
+def transition_asset(release, tag, image):
+    if release.get("tag_name") != tag or release.get("draft") or bool(release.get("prerelease")) != ("-" in tag):
+        raise ValueError("Target release is not published on the requested channel")
+    revision = release.get("target_commitish", "")
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("Target release lacks an immutable source revision")
+    labels = image["Config"].get("Labels") or {}
+    if (labels.get("io.gigabytegrove.npmi.deployment") != "self-contained-host"
+            or labels.get("org.opencontainers.image.revision") != revision
+            or labels.get("org.opencontainers.image.version", "").lstrip("v") != tag.lstrip("v")
+            or not 0 < len(image["RootFS"]["Layers"]) <= 100):
+        raise ValueError("Target image does not match the embedded release contract")
+    name = f"npm-improved-{tag}-transition.py"
+    assets = [a for a in release.get("assets", []) if a.get("name") == name]
+    if len(assets) != 1:
+        raise ValueError("Target release has no verified updater transition asset")
+    asset = assets[0]
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", asset.get("digest") or "") or not 0 < asset.get("size", 0) <= 1024 * 1024:
+        raise ValueError("Target transition has no bounded published digest")
+    return asset
+
+
+def transition_embedded(root, target, tag):
+    root = Path(root).resolve()
+    try:
+        if os.geteuid() != 0 or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?", tag) or target != "ghcr.io/gigabytegrove/npm-improved:" + tag:
+            raise ValueError("Invalid embedded transition request")
+        ids = subprocess.check_output(["docker", "ps", "-q", "--no-trunc",
+            "--filter", "label=com.docker.compose.service=app",
+            "--filter", "label=com.docker.compose.project.working_dir=" + str(root)],
+            text=True, timeout=20).splitlines()
+        if len(ids) != 1:
+            raise ValueError("Cannot identify exactly one existing application for this project")
+        image = json.loads(subprocess.check_output(["docker", "image", "inspect", target], text=True, timeout=20))[0]
+        request = Request("https://api.github.com/repos/gigabytegrove/npm-improved/releases/tags/" + tag,
+                          headers={"User-Agent": "NPMi-native-updater", "Accept": "application/vnd.github+json"})
+        with urlopen(request, timeout=30) as response:
+            release = json.loads(response.read(2 * 1024 * 1024))
+        asset = transition_asset(release, tag, image)
+        url = "https://github.com/gigabytegrove/npm-improved/releases/download/" + tag + "/" + asset["name"]
+        with urlopen(Request(url, headers={"User-Agent": "NPMi-native-updater"}), timeout=60) as response:
+            data = response.read(1024 * 1024 + 1)
+        if len(data) != asset["size"] or "sha256:" + hashlib.sha256(data).hexdigest() != asset["digest"]:
+            raise ValueError("Embedded transition asset checksum mismatch")
+        with tempfile.TemporaryDirectory(prefix="npmi-verified-transition-") as tmp:
+            script = Path(tmp) / "transition.py"
+            script.write_bytes(data)
+            script.chmod(0o700)
+            subprocess.run([sys.executable, str(script), "--container", ids[0],
+                            "--from-native-updater", "--target-version", tag], check=True, cwd="/")
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        # Never recreate a relocated legacy directory after a committed
+        # transition. The migration itself reports any post-commit failure.
+        status_path = root / "data/update-status.json"
+        if status_path.parent.is_dir() and (root / "data/host-updater-ready.json").is_file():
+            try:
+                status = json.loads(status_path.read_text())
+            except (OSError, ValueError):
+                status = {}
+            status.update(state="failed", message="Embedded transition did not complete.", error=str(error))
+            atomic_bytes(status_path, (json.dumps(status) + "\n").encode())
+        raise SystemExit(str(error))
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Project path required")
@@ -357,6 +423,11 @@ def main():
             if result.returncode:
                 raise SystemExit(result.returncode)
 
+            # A committed embedded transition has retired the native marker.
+            # Do not reinstall native services after that transaction.
+            if not (data / "host-updater-ready.json").is_file():
+                return
+
             # Application replacement is verified. Update the native host
             # programs from the *published* matching release in-place.
             # An unreachable GitHub release must never undo a healthy app.
@@ -388,7 +459,9 @@ def main():
             processing.unlink(missing_ok=True)
 
 if __name__ == "__main__":
-    if len(sys.argv) == 6 and sys.argv[1] == "--prepare-host-compose":
+    if len(sys.argv) == 5 and sys.argv[1] == "--transition-embedded":
+        transition_embedded(*sys.argv[2:])
+    elif len(sys.argv) == 6 and sys.argv[1] == "--prepare-host-compose":
         prepare_host_compose(*sys.argv[2:])
     elif len(sys.argv) == 4 and sys.argv[1] == "--restore-host-compose":
         restore_host_compose(*sys.argv[2:])

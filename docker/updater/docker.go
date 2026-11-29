@@ -21,6 +21,8 @@ const (
 	imageRepository = "ghcr.io/gigabytegrove/npm-improved"
 	deploymentLabel = "io.gigabytegrove.npmi.deployment"
 	embeddedLabel = "self-contained-host"
+	compatibilityLabel = "single-container-host"
+	compatibilityCapability = "io.gigabytegrove.npmi.updater-compatibility"
 	replacementLabel = "io.gigabytegrove.npmi.replacement"
 	replacementEnv = "NPMI_REPLACEMENT_ID"
 	canonicalName = "npm-improved"
@@ -232,11 +234,18 @@ func envList(m map[string]string) []string {
 	return list
 }
 
+// Only explicitly dual-mode images may use the historical label in the
+// embedded updater. Older native-only images cannot start a replacement gate.
+func supportsEmbedded(config object) bool {
+	return label(config,deploymentLabel)==embeddedLabel ||
+		(label(config,deploymentLabel)==compatibilityLabel && label(config,compatibilityCapability)=="dual")
+}
+
 func validateDeployment(c containerInfo) error {
 	if !containerIDPattern.MatchString(c.ID) || !imageIDPattern.MatchString(c.Image) {
 		return errors.New("invalid running application identity")
 	}
-	if label(c.Config,deploymentLabel)!=embeddedLabel || stringValue(c.HostConfig["NetworkMode"])!="host" ||
+	if !supportsEmbedded(c.Config) || stringValue(c.HostConfig["NetworkMode"])!="host" ||
 		stringValue(c.HostConfig["PidMode"])=="host" || c.HostConfig["AutoRemove"]==true ||
 		len(asObject(c.HostConfig["PortBindings"]))!=0 {
 		return errors.New("running application does not match the self-contained host-network deployment")
@@ -260,7 +269,7 @@ func validateDeployment(c containerInfo) error {
 // entrypoint over the incoming image's startup gate.
 func replacementConfig(old containerInfo, oldImage,newImage imageInfo,tx string) (object,error) {
 	if err:=validateDeployment(old);err!=nil{return nil,err}
-	if !imageIDPattern.MatchString(newImage.ID) || label(newImage.Config,deploymentLabel)!=embeddedLabel ||
+	if !imageIDPattern.MatchString(newImage.ID) || !supportsEmbedded(newImage.Config) ||
 		newImage.Os!="linux" || len(newImage.RootFS.Layers)==0 || len(newImage.RootFS.Layers)>100 {
 		return nil,errors.New("target is not a qualified self-contained application image")
 	}

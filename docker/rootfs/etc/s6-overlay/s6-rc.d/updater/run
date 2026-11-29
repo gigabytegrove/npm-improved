@@ -1,2 +1,7 @@
 #!/command/with-contenv sh
+# Existing native-host deployments have no project bind. Leave their
+# authorized host updater in control until an explicit managed transition.
+if [ ! -d /run/npm-improved/project ]; then
+    exec sleep infinity
+fi
 exec /usr/local/bin/npm-improved-updater

@@ -88,7 +88,7 @@ func(r officialRelease)asset(name string)(int64,string,error){
 	return size,digest,nil
 }
 func(r officialRelease)verify(i imageInfo)error{
-	if !imageIDPattern.MatchString(i.ID) || label(i.Config,deploymentLabel)!=embeddedLabel ||
+	if !imageIDPattern.MatchString(i.ID) || !supportsEmbedded(i.Config) ||
 		strings.TrimPrefix(label(i.Config,"org.opencontainers.image.version"),"v")!=strings.TrimPrefix(r.Tag,"v") ||
 		label(i.Config,"org.opencontainers.image.revision")!=r.Commit ||
 		i.Os!="linux" || i.Architecture!=runtime.GOARCH || len(i.RootFS.Layers)<1 || len(i.RootFS.Layers)>100{
