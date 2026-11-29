@@ -733,17 +733,63 @@ Qualify initial access, trusted and untrusted IPv4/IPv6 sources, all protected a
 
 ### Q-012 — Independent Admin UI transport security (HTTP/HTTPS)
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — HTTP default, optional HTTPS.
+- B — HTTPS default, optional HTTP: persistent locally generated self-signed bootstrap certificate, administrator-provided certificate/key and subsequently approved managed certificate support. Explicit opt-in to HTTP only, with a warning and no automatic downgrade.
+- C — HTTPS only.
+- D — Custom Admin transport requirements.
+
+Advice presented: a trusted-source allowlist does not encrypt credentials and session traffic. TLS should be served directly by the independent Go Admin service. A self-signed bootstrap certificate encrypts traffic but does not automatically establish a browser-trusted identity; the administrator needs a documented verification or trust-establishment process. Administrators can subsequently configure a trusted certificate or explicitly enable HTTP for an arrangement where another trusted system handles encryption. The illustrative SSL settings UI was not an approved page design.
+
+#### Owner's verbatim answer
+
+> Q-012 — My decision: HTTPS default, optional HTTP
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-044 | The independent Go Admin service MUST use HTTPS by default, including first setup, on its configured management listener (default port 81). NGINX or Apache MUST NOT be required for Admin TLS termination or delivery. | Fresh installation reaches the Admin UI over HTTPS; inspect the actual Go TLS listener and repeat the test with NGINX stopped or crashed. |
+| DEP-045 | When no administrator-provided or managed certificate is available, NPMi MUST generate a persistent local self-signed bootstrap certificate and private key. It MUST provide a documented way to verify or establish trust in that certificate rather than encourage blindly ignoring browser warnings. | Verify initial certificate/key generation, persistence across restart/recreation, correct configured identity and the documented trust/verification process. Exact identity and renewal mechanisms remain OPEN. |
+| DEP-046 | Administrators MUST be able to install a custom certificate and corresponding private key for the independent Admin service. The service MUST support managed certificates according to the subsequently approved certificate management requirements. | Exercise valid certificate/key installation, mismatched or invalid input, replacement and restart/recreation; verify presented certificate identity and independence from NGINX. Managed issuance and renewal tests follow later decisions. |
+| DEP-047 | HTTP MUST remain available as an explicitly configured optional management transport, with a clear warning that direct plaintext HTTP does not encrypt credentials or session traffic. HTTPS failure MUST NOT silently downgrade the Admin service to HTTP. | Verify explicit HTTP selection, clear warning, persistence of the chosen transport, and behavior under invalid, expired, or unavailable TLS material; verify no unintended plaintext listener or fallback appears. |
+| DEP-048 | The approved management source restrictions, authentication and independent administration requirements MUST apply regardless of the chosen HTTP/HTTPS transport. Choosing HTTP or HTTPS MUST NOT bypass trusted-network restrictions or authorize public exposure. | Test trusted/untrusted IPv4/IPv6 clients, protected UI/API endpoints, actual network-mode exposure, and NGINX failure in each approved transport mode. |
+| DEP-049 | Admin certificate private keys and persistent TLS settings MUST be protected and preserved under the approved unified storage and data-preservation contracts. Failure to load replacement TLS material MUST be reported truthfully and MUST NOT silently reset existing credentials, certificate state, or management security policy. | Inspect file access controls and backup behavior; inject invalid or inaccessible certificate material and verify failure reporting, preservation and the subsequently approved recovery procedure. |
+
+#### Scope, restrictions and operational implications
+
+- Option B is approved. HTTPS is the default; HTTP-only default and HTTPS-only mandatory policy are not the approved choices.
+- The Admin HTTPS service uses the configured independent Admin port, which defaults to 81; selecting HTTPS does not change the approved public HTTPS traffic listener default of 443.
+- The self-signed certificate is not equivalent to a publicly trusted certificate. An encrypted connection alone does not prove server identity unless the certificate is authenticated. Initial trust establishment, DNS/IP SAN selection, certificate lifetimes, renewal, TLS policy, and recovery remain separate engineering decisions.
+- No particular certificate library, private CA, public CA, ACME implementation, external proxy trust arrangement or automated certificate issuance strategy is approved here.
+- HTTP must be a deliberate operator decision and must not automatically expand trusted networks. Whether HTTP and HTTPS can operate concurrently, whether an HTTP-to-HTTPS redirect listener is provided, and how secure cookies and forwarded TLS information are handled remain OPEN.
+- Existing independent Go administration, host/bridge networking, configurable ports, unified storage and trusted management requirements remain binding.
+- No application code, certificate, runtime listener or deployment has been changed or tested by this documentation update.
+
+#### Required verification
+
+Qualify default HTTPS first access, actual certificate identity and trust verification, private key protection, certificate persistence, custom certificate replacement, explicit HTTP opt-in and warnings, and failure without plaintext downgrade. Exercise both network modes and applicable approved platforms; verify source policy and authentication remain effective, and demonstrate independent administrative access during NGINX failure. Managed issuance, certificate renewal and emergency recovery qualification must follow the later approved requirements. Record actual runtime evidence rather than treating document approval as implementation.
+
+### Q-013 — Runtime privileges and host/Docker access
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should the independent Go administration service encrypt management traffic, including first setup, on its configurable listener (default port 81)?
+How should the single NPMi application container receive the permissions necessary for its approved features, while limiting the security impact of a compromised management application?
 
-- A — HTTP by default; HTTPS is optional and configured by the administrator. This avoids initial browser certificate warnings but leaves management credentials and sessions unencrypted in transit over direct HTTP unless a separate secure transport is used.
-- B — HTTPS by default with a persistent locally generated self-signed certificate when no trusted certificate is installed. Support administrator-provided certificate/key and subsequently approved managed certificate issuance/renewal. Permit HTTP only as an explicitly configured option, with a clear warning; no automatic downgrade. The Admin listener remains independent of NGINX.
-- C — HTTPS only, with initial locally generated or administrator-provided certificates and no plaintext Admin HTTP mode. Stronger transport policy but less flexibility for deployments relying on an explicitly trusted external TLS termination arrangement.
-- D — Another explicitly specified transport policy.
+- A — Restricted container only: no Docker socket, no privileged mode, no blanket host access; grant only specific capabilities needed by approved features. Container replacement and deployment-level changes require the operator or a separately approved external mechanism. Integrated lifecycle and host-level functions must still satisfy later requirements.
+- B — Restricted container by default, with explicitly enabled and narrowly scoped integration for approved lifecycle/host operations. Do not grant unrestricted Docker socket access or privileged mode as the default. Use only necessary capabilities and an explicitly approved execution boundary for operations such as updates or firewall management; where the operation cannot be safely supported, require an explicit owner decision. No mandatory permanent extra application container is authorized.
+- C — Direct Docker daemon access from the application container, explicitly authorized by the operator, to facilitate image replacement and deployment changes. This is a host-trust decision: access to a conventional rootful Docker socket can effectively grant root-equivalent host control. Necessary additional capabilities would still be explicitly selected; blanket privileged mode is not implied.
+- D — Fully privileged application container with broad host/device access. This increases the blast radius and is not necessary merely to operate HTTP/HTTPS reverse proxy listeners.
+- E — Another explicitly specified permission architecture.
 
-Advice only: B is recommended. A trusted-source allowlist does not encrypt credentials or session traffic. Serving TLS directly from Go preserves independence from NGINX. A self-signed bootstrap certificate encrypts traffic but is not automatically authenticated by browsers; first-access documentation must explain certificate verification/trust and must not encourage blindly dismissing certificate warnings. A configured trusted certificate should replace the bootstrap certificate without depending on NGINX. Certificate issuance, renewal, private CA enrollment, hostname/IP identity, protocol versions, optional HTTP behavior and reverse-proxy handling require further requirements. No additional certificate library, ACME implementation or public management endpoint is approved by this advice.
+Advice only: B is recommended as the architectural policy. Grant the minimum necessary permissions for each approved function; preserve one application container; keep normal management and NGINX operation isolated from unrestricted host controls. Distinguish low-port binding, network filtering and Docker lifecycle operations: they have different privilege needs. A raw Docker socket is not a narrowly scoped integration, and mounting it read-only does not make its API read-only. Host networking with NET_ADMIN can affect the host network namespace and must be treated accordingly. A later lifecycle decision must resolve the technical requirement that an immutable running container cannot complete its own replacement after stopping; no helper, socket broker, host service, or specific handoff is approved by this question. Do not claim a restricted design provides automatic update or firewall capability until the actual mechanism has been approved and qualified.
 
-Acceptance criteria: pending explicit owner selection; qualify first access, configured TLS identity, certificate persistence and replacement, allowed/denied source policy, IPv4/IPv6, applicable network modes, and management access while NGINX is stopped. No implementation or live configuration changes are authorized by this question.
+Acceptance criteria: pending owner choice; define and test the minimum runtime capabilities, actual host exposure, operation authorization, feature behavior, failure isolation and approved lifecycle mechanism on supported environments. No permissions or deployments are changed by this planning question.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
