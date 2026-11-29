@@ -1126,16 +1126,62 @@ Official technical references checked 2026-11-29:
 
 ### Q-019A — Active health checks and automatic failover behavior
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Active health checks with automatic failover and recovery: optional integrated checks of individual HTTP/HTTPS upstreams, including single-upstream monitoring, with configurable path, interval, timeout and consecutive failure/recovery thresholds. Automatically exclude failed pool members and reintroduce recovered members; preserve passive NGINX failover and report actual status.
+- B — Active health monitoring only: equivalent probes and status visibility, but no health-driven changes to routing eligibility.
+- C — Custom health check requirements.
+
+Advice presented: option A offers proactive detection and automatic recovery without a separate health-monitoring container or comprehensive orchestration system. Implement integrated first-party Go checks while retaining NGINX Open Source and coordinating health-driven changes to avoid reload storms. Example health path, interval, timeout, thresholds and UI were illustrative and not approved defaults.
+
+#### Owner's verbatim answer
+
+> Q-019A — My decision: Active health checks with automatic failover and recovery
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-041 | NPMi MUST provide optional integrated first-party Go active health checks for individual HTTP/HTTPS upstreams, including members of load-balancing pools and ordinary single-upstream hosts. Checks MUST operate independently of incoming customer requests and MUST NOT require an additional container or paid NGINX edition. | With no client traffic, observe real periodic probes of single and multiple upstreams; inspect process/deployment inventory and actual probe outcomes. |
+| PRX-042 | Health checks MUST expose straightforward validated configuration for the health path, check interval, request timeout, and consecutive failure/recovery thresholds, with documented defaults. Exact defaults and permitted ranges remain OPEN. | Change each setting, observe actual request timing and threshold transitions, and verify invalid values are rejected. |
+| PRX-043 | When active checks are enabled for an upstream pool, a backend meeting the approved failure threshold MUST automatically become ineligible for new traffic. A backend meeting the approved recovery threshold MUST automatically become eligible again, subject to its configured enabled/disabled state and primary/backup role. No separate manual Apply action is permitted. | Run live traffic through distinguishable upstreams; induce failure and recovery without relying on traffic to trigger the checks; verify actual exclusion and reentry, configured roles, and no re-enabling of administratively disabled backends. |
+| PRX-044 | Health-driven routing changes MUST use the approved validated configuration activation and recovery mechanism. Changes MUST be coordinated, bounded and resistant to flapping, stale probe results and conflicting operator edits. A probe result alone MUST NOT be treated as proof of successful routing activation. | Inject rapid state changes, concurrent configuration edits, delayed probe results and activation failures; verify actual routing, bounded activation behavior, preservation of known-good state and accurate status. |
+| PRX-045 | NPMi MUST retain approved native passive failure detection and primary/backup behavior alongside active checks. A single-upstream health check MUST accurately report availability without implying an alternate backend or guaranteed uninterrupted service exists. | Exercise passive failures and active checks independently and together, including primary/backup pools and a failed single-upstream host; verify observed behavior and status. |
+| PRX-046 | Management MUST clearly distinguish observed probe health, unknown or stale health, administratively disabled status, and effective routing eligibility. Monitoring interruption or failed routing activation MUST NOT be falsely reported as healthy or as successful exclusion/recovery. | Disable monitoring, stop or fail the probing component, inject activation failures and compare displayed/API status against actual probes and traffic destinations. |
+| PRX-047 | Automatic health handling MUST preserve operator-defined configuration, independent administration, selective privilege boundaries and the single-container architecture. No external controller, additional permanent service deployment or unapproved dependency may be required. | Inspect deployment and dependency inventory; test probe errors and component failures while unrelated proxy traffic and Admin remain operational, consistent with the approved supervision requirements. |
+| PRX-048 | The all-backends-unhealthy condition MUST have an explicit owner-approved policy before implementation. NPMi MUST NOT silently invent an alternate backend, report successful failover when no eligible backend exists, or leave an unresolved empty-pool condition that invalidates unrelated configuration. | After policy approval, fail all pool members and verify the selected client response/routing behavior, accurate diagnostics, recovery and unaffected host operation. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved; monitoring-only B is not sufficient. Retain PRX-032–040 and all previously approved requirements.
+- Health-driven changes are automatic operational state transitions, not persisted operator drafts or a second manual Apply workflow. Keep configured backend definitions distinct from current health-driven eligibility.
+- The exact implementation for applying health state to NGINX Open Source remains OPEN; do not assume NGINX Plus features exist in Open Source or approve a reload mechanism by implication.
+- Illustrative /health, 30-second interval, 5-second timeout, three consecutive failures and two consecutive recovery successes were not approved defaults.
+- HTTP response acceptance, TLS identity checks, probe scheduling/concurrency, initial unknown state, stale health behavior, single-backend failure response, stream probe scope, notifications, and all-backends-unhealthy behavior remain OPEN where needed. Keep the configuration practical under GOV-002.
+- No claim of uninterrupted existing connections or guaranteed failover is made when all backends or shared dependencies are unavailable.
+- No application code, runtime test, production node, release image, or live routing configuration has been changed.
+
+#### Required verification
+
+Exercise scheduled checks without customer traffic, configured timing and thresholds, active and passive failure handling, real backend exclusion and reentry, administratively disabled backends, primary/backup semantics, single-backend monitoring, flapping and stale results, concurrent operator changes, activation failure and independent administration. Qualify applicable platforms and network modes. After the all-backends-unhealthy policy is approved, test total backend loss and recovery. Record observed request destinations, probe results, effective configuration revisions and component status; documentation approval is not runtime evidence.
+
+### Q-019B — Behavior when all upstreams are unhealthy
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should active health-check results affect upstream routing?
+When active health checks determine that every backend in a proxy host's pool is unhealthy, how should NPMi handle new requests?
 
-- A — Integrated active health monitoring and automatic routing recovery: optional checks for individual HTTP/HTTPS upstreams (including single-backend hosts for monitoring), configurable health path, interval, timeout and consecutive failure/recovery thresholds, with sensible documented defaults. For multi-backend pools, automatically exclude failed backends from new traffic and reintroduce recovered ones through the approved configuration activation mechanism. Display actual check status and routing eligibility. Retain passive NGINX failover. Single-backend monitoring must not imply a backup exists. Avoid reload storms, stale health decisions and uncontrolled configuration changes. Define all-backends-unhealthy behavior explicitly before implementation.
-- B — Active monitoring only: the same practical configurable checks and status visibility, but active probe results never automatically modify routing eligibility. NGINX passive failure detection and configured backup behavior continue to control traffic.
-- C — Another explicitly specified health-check behavior.
+- A — Return HTTP 503 Service Unavailable while no eligible backend exists; continue active checks and automatically restore traffic when an eligible backend passes its recovery threshold. Keep other proxy hosts and independent administration unaffected. Use a straightforward unavailable response; custom error-page behavior is a separate decision.
+- B — Temporarily permit attempts to configured but health-failed backends when no eligible backend remains, while continuing health checks and clearly reporting the degraded state. Requests may succeed if the health check is misleading, but may also encounter failures or longer delays. Administratively disabled backends remain excluded.
+- C — Another explicitly specified all-backends-unhealthy policy.
 
-Advice only: A is recommended because health checks can keep new traffic away from an unhealthy application before customers encounter failures and restore routing when it recovers. Keep it integrated in first-party Go code within the existing container; do not require a separate service deployment or NGINX Plus. The exact internal process placement and NGINX Open Source activation mechanism remain open. Automatic health-driven changes introduce a real risk of reload churn and must use bounded, coordinated state transitions and validated activation; a successful probe alone is not proof of restored routing. B is a simpler alternative if monitoring without proactive traffic changes is preferred. Exact default values, accepted response criteria, stream probe scope, single-backend failure behavior, all-backends-unhealthy policy, notifications and execution design remain OPEN. No implementation or specific reload mechanism is approved by this recommendation.
+Advice only: A is recommended because it is predictable and consistent with the approved automatic exclusion policy. It avoids sending new requests to backends already classified as unhealthy and avoids adding a second fallback policy merely for the total-outage case. B trades that predictability for a chance of serving traffic when probes are inaccurate. In either case the configuration must remain valid, the status must be truthful, and recovery must be automatic. No exact error-page design, Retry-After header, stream behavior, health check default values, or implementation mechanism is approved by this advice.
 
-Acceptance criteria: pending owner choice. Test scheduled checks without traffic, configured failure/recovery thresholds, truthful status, safe handling of unavailable monitoring and NGINX failures, and, if A is approved, actual exclusion/reentry of backends and bounded activation under flapping conditions. Preserve operator configuration and independent administration.
+Acceptance criteria: pending explicit owner choice. Fail all members of a pool, verify actual new-request behavior, continued independent administration and unrelated traffic, valid configuration, correct degraded status and automatic recovery when a backend qualifies. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
