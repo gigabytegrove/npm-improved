@@ -1440,16 +1440,60 @@ Qualify each approved status code, multiple source names, HTTP/HTTPS source beha
 
 ### Q-024 — TCP/UDP Streams functionality
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Familiar TCP/UDP forwarding: configurable incoming port, TCP and/or UDP selection where supported, optional listener IP binding, destination hostname or IP and port, ordinary lifecycle controls and transparent application-protocol forwarding without mandatory TLS termination.
+- B — Familiar forwarding with load balancing and failover: all of A plus optional multiple backend destinations, compatible native NGINX stream load-balancing algorithms and weights, primary/backup failover, connection/session timeouts and passive failure behavior.
+- C — Custom Streams requirements.
+
+Advice presented: B offers practical redundancy and distribution for TCP services and supported UDP workloads, without requiring a pool for ordinary forwarding or building a comprehensive Layer 4 orchestration platform. Use native NGINX Open Source stream functionality wherever possible. The illustrated SMTP primary/backup example was not an approved default or a guarantee of application-level availability.
+
+#### Owner's verbatim answer
+
+> Q-024 — My decision: Familiar forwarding with load balancing and failover
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-091 | NPMi MUST provide familiar standalone TCP and UDP stream forwarding, with a configurable incoming port, TCP and/or UDP selection where supported, optional local listener IP binding, destination hostname or IP address and destination port. Ordinary single-destination forwarding MUST NOT require creating a load-balancing pool or configuring TLS termination. | Create and exercise actual TCP and UDP forwarding, including distinct listener addresses, DNS/IP destinations and supported dual-protocol configurations; verify payload delivery and simple single-backend creation. |
+| PRX-092 | Streams MUST support optional multiple-backend destinations, native NGINX Open Source stream load-balancing algorithms and configurable weights where compatible. The UI and API MUST expose only supported algorithm/protocol/parameter combinations and reject incompatible selections rather than silently ignore them. Exact algorithm coverage and defaults remain OPEN. | Use distinguishable backend fixtures and real TCP sessions and UDP traffic to verify distribution and weight effects; test invalid combinations and compare actual destination selection with the documented behavior. |
+| PRX-093 | Streams MUST support practical primary/backup failover and compatible passive upstream failure detection. Behavior MUST reflect actual TCP/UDP protocol semantics; a successful socket connection or transmitted datagram MUST NOT be represented as proof of application health. | Induce failures and recoveries in primary and backup fixtures, test supported protocols and combinations, and observe new connection/session destinations and actual failure reporting. |
+| PRX-094 | Streams MUST expose configurable connection/session timeouts and applicable native passive failure settings. Document and qualify protocol-specific timeout, failure, retry and recovery behavior without assuming HTTP semantics apply to Layer 4 traffic. | Test connection refusal, timeout, silent UDP backend and established-session interruption with controlled fixtures; verify actual timing, client behavior and backend selection. Exact fields, units, defaults and limits remain OPEN. |
+| PRX-095 | Stream listeners MUST honor the approved host and bridge network modes, selectable local address bindings and IPv4/IPv6 capabilities. NPMi MUST accurately distinguish a configured stream, an active internal listener and an externally published/reachable listener. It MUST NOT report an unpublished bridge-mode port as externally available. | Inspect actual listeners and Docker publication, exercise permitted remote TCP/UDP connections and test conflicts, unavailable addresses and missing publication. The lifecycle mechanism for changing Docker mappings remains OPEN. |
+| PRX-096 | Streams MUST support create, edit, enable, disable and delete operations through the approved immediate validated Save and Apply workflow. Invalid or failed activation MUST preserve or recover working configuration, protect unrelated traffic and maintain independent administration. | Exercise each lifecycle action with real traffic; inject conflicting ports, invalid backend settings, activation failures and concurrent changes; verify effective state, diagnostics and unaffected services. |
+| PRX-097 | Stream load balancing and failover MUST remain optional, practical and integrated into the approved single NPMi container, common configuration engine and selective privilege architecture. Do not add an enterprise traffic orchestration system, an external controller, or mandatory extra service. Preserve supported legacy stream behavior and explicitly resolve incompatible migrations. | Review UI/API, dependencies, process/deployment inventory and migration mappings; demonstrate simple forwarding without advanced configuration and qualify migrated stream behavior when migration is approved. |
+
+#### Scope, restrictions and operational implications
+
+- Option B is approved, including the complete option A baseline. Preserve PRX-011, PRX-001–007, DEP-032–037, GOV-002 and all prior requirements.
+- HTTP upstream health and error policies do not automatically extend to streams. Active stream checks, TLS termination, SNI-based routing, PROXY protocol and original-client-IP handling remain OPEN where material.
+- A TCP stream normally forwards application bytes without interpreting them. Existing TCP sessions cannot generally be transferred transparently to a different backend on failure; UDP session/failure detection is protocol dependent. Do not promise application availability, transparent session migration, universal replay or identical behavior across protocols.
+- Exact compatible algorithms, weight/backup combinations, timeout and passive failure defaults, stream listener publication, all-backends-unavailable behavior, application-specific health checks and migration details remain OPEN. Avoid unnecessary enterprise expansion or redundant operator controls.
+- No implementation, production configuration, release artifact or runtime tests have been changed or produced.
+
+#### Required verification
+
+Use actual TCP and UDP client/backend fixtures to qualify single and multiple destinations, compatible distribution and weights, primary/backup selection, passive failure/recovery, configured timeouts, listener binding and external publication in applicable supported network modes. Distinguish new sessions from established connections and passive transport observations from application health. Exercise lifecycle operations, failure injection, independent administration and unrelated traffic. Record actual traffic and effective state; rendered NGINX configuration alone is insufficient. Qualify supported platform combinations and approved legacy migration.
+
+### Q-025 — Active health checks for Streams
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-What practical functionality should the dedicated Streams category provide?
+Should the already approved active health-check capability also support TCP/UDP Streams, and if so at what practical scope?
 
-- A — Familiar TCP/UDP forwarding: configurable incoming port, TCP and/or UDP selection where supported, optional listener IP binding, destination hostname or IP and port, and ordinary enable/disable/edit/delete controls. Preserve transparent application-protocol forwarding without mandatory TLS termination. Support approved host and bridge networking with truthful external port publication status.
-- B — Familiar forwarding plus practical stream load balancing and failover: all of A plus optional multiple backend destinations, compatible native NGINX stream load-balancing algorithms and weights, primary/backup failover, and configurable connection/session timeouts and passive failure behavior. Do not require a pool for ordinary single-destination streams. Active stream probes, TLS termination, SNI-based routing and PROXY protocol behavior are not included by implication and remain separate decisions where material.
-- C — Another explicitly specified stream scope.
+- A — Optional TCP connection health checks for TCP streams, integrated into the existing first-party health-check capability. Use configurable interval, timeout and consecutive failure/recovery thresholds with documented defaults. For enabled multi-backend TCP pools, automatically exclude failed backends from new connections and restore eligible recovered backends through the approved activation workflow. Support single-destination monitoring without implying redundancy. A successful TCP connection indicates transport reachability only, not application health. UDP retains its qualified native passive behavior; do not claim a generic UDP active health check.
+- B — Everything in A plus optional UDP active checks using an explicitly supported request/expected-response protocol or probe format. No UDP endpoint may be declared healthy merely because a datagram was sent. Exact supported protocols and safe probe behavior require separate explicit approval.
+- C — Retain native passive stream failure detection and failover only; active health checks remain limited to HTTP/HTTPS proxy upstreams.
+- D — Another explicitly specified stream health-check scope.
 
-Advice only: B is recommended if stream load balancing is desired alongside the already approved HTTP upstream pooling. It is useful for redundant TCP services such as SMTP or other application servers and supported UDP services without turning NPMi into an enterprise traffic orchestration platform. A is the simpler choice if straightforward port forwarding is sufficient. NGINX stream protocol and algorithm behavior differs from HTTP; do not assume every HTTP algorithm, passive retry, timeout or health-check policy applies unchanged to TCP/UDP. Existing approved stream functionality must remain migratable. Exact supported combinations, defaults, bridge publication/lifecycle integration, protocol-specific limitations, active probes and TLS handling remain OPEN. No new service or dependency is proposed.
+Advice only: A is recommended under GOV-002. TCP connection probes are a practical extension of the existing active health-check feature, useful for detecting unavailable stream backends without waiting for customer connections. Reuse the common health state, thresholds and activation mechanism instead of introducing another monitoring service. Generic UDP has no connection handshake, so reliable active checks generally need a meaningful protocol-specific response; B adds complexity and C avoids it entirely at the cost of proactive TCP detection. No active stream probing, protocol-specific UDP checks, application-level TCP scripts, TLS health-check options, external controller, default probe values or concrete routing mechanism is approved by this advice. HTTP 503 handling must not be applied to arbitrary TCP/UDP protocols. Exact all-backends-unavailable stream behavior and source-IP/TLS handling remain OPEN.
 
-Acceptance criteria: pending explicit owner choice. Verify real TCP and UDP forwarding, distinct listener bindings and collisions, supported host/bridge reachability and lifecycle behavior, and, if B is approved, actual distribution and failover for compatible stream protocols. Verify known-good preservation and independent administration on configuration failure. No implementation is authorized.
+Acceptance criteria: pending explicit owner choice. If active stream probes are approved, demonstrate real scheduled probes without customer traffic, truthful transport-level health status, automatic exclusion/reentry for eligible pooled backends, bounded changes during flapping, and preservation of unrelated services. If UDP active checks are approved, require meaningful response validation rather than send success. Qualify actual new-session behavior and clearly document limitations for established sessions. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
