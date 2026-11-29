@@ -1215,16 +1215,61 @@ Fail all members of a configured upstream pool and verify that new HTTP/HTTPS re
 
 ### Q-020 — Custom error and default-site page branding
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Custom branded 503 pages only; other error pages and Default Site remain separate.
+- B — Shared error page and Default Site customization: one reusable facility for NPMi-generated 403, 404, 502, 503 and 504 responses and the Default Site, including built-in pages, basic branding fields, optional self-contained static HTML upload, global defaults and optional per-host overrides where applicable.
+- C — Custom page branding requirements.
+
+Advice presented: use a simple shared facility instead of separate editors for each status. Preserve HTTP status codes and upstream application responses by default. Do not turn NPMi into a website builder or execute dynamic server-side templates. The sample built-in and custom page designs were illustrative, not approved visual designs.
+
+#### Owner's verbatim answer
+
+> Q-020 — My decision: Shared error page and Default Site customization
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-054 | NPMi MUST provide one reusable page customization facility for its own generated HTTP 403, 404, 502, 503 and 504 responses and the configurable Default Site. Dedicated 404 Hosts, Default Site behavior, and upstream outage semantics MUST remain distinct functional capabilities. | Configure and exercise every supported generated response and the Default Site; verify distinct routing behavior and use of the common customization facility. |
+| PRX-055 | The facility MUST provide built-in pages and straightforward native branding controls for logo, title, message and colors, without requiring HTML authoring for ordinary customization. | Configure representative branding using only the built-in fields; request each applicable response and verify actual rendered branding. |
+| PRX-056 | Administrators MUST be able to upload a self-contained static HTML page for advanced branding. This MUST NOT introduce a general website builder, dynamic server-side template execution or an additional application container. Custom pages MUST be handled as untrusted content; no implicit permission to execute arbitrary scripts or serve uploaded pages on the privileged management origin is granted. | Upload and deliver a representative self-contained static page; test malformed content, unsafe inputs, management-origin isolation and unauthorized access according to the later approved content security policy. |
+| PRX-057 | NPMi MUST support global page defaults and optional per-host page selection or overrides where applicable. Ordinary proxy creation MUST NOT require selecting custom pages; the global or built-in behavior applies when no override is configured. | Configure global branding and distinct applicable per-host overrides; verify actual page selection for matching hosts and the Default Site, including removal of overrides and fallback. |
+| PRX-058 | Custom error pages MUST preserve their actual HTTP status codes and the relevant security or outage behavior. A branded error response MUST NOT become HTTP 200, bypass access restrictions or depend on the failed upstream to render. Default Site status behavior remains governed by its selected response configuration. | Induce each supported NPMi-generated error, verify HTTP status and rendered body, exercise access restrictions and total upstream outage, and confirm locally available fallback behavior. |
+| PRX-059 | Upstream application error responses MUST be preserved by default. NPMi MUST NOT automatically intercept and replace an application's own error page merely because a custom NPMi page exists for the same status code. Any optional upstream interception requires separate explicit approval. | Return distinguishable upstream-generated 403, 404, 502, 503 and 504 responses and verify their preservation; separately induce NPMi-generated errors and verify selected branding. |
+| PRX-060 | Missing, unreadable or invalid custom-page material MUST NOT prevent a valid built-in fallback response or corrupt working traffic configuration. Page configuration MUST use applicable immediate validated Save and Apply requirements, preserve known-good state on activation failure, and protect independent administration and unrelated healthy traffic. | Test unavailable assets, invalid uploads, failed activation, restart/recreation and unrelated traffic; verify truthful diagnostics, fallback and persistent state. |
+| PRX-061 | The shared customization facility MUST remain practical and consistent with GOV-002, with common implementation and no separate editor architecture for each error status, unnecessary runtime services, or unapproved dependency or enterprise CMS expansion. Persistent branding assets MUST respect the approved unified storage, security and lifecycle contracts. | Review feature scope, UI/API, process/dependency inventory, storage ownership and persistence; exercise both supported storage methods and approved backup/restore behavior when specified. |
+
+#### Scope, restrictions and operational implications
+
+- Option B is approved and expands PRX-051; it does not replace the 503 outage and recovery policy of PRX-049–053 or the distinct categories approved in PRX-010 and PRX-012.
+- Supported error codes are 403, 404, 502, 503 and 504. Other status codes and dynamic template systems are not implicitly approved.
+- Exact built-in visual designs, branding field limits, accepted file formats and sizes, static asset packaging, sanitization/content-security policy, management preview isolation, selection precedence, permission boundaries and serving mechanism remain OPEN where necessary.
+- A custom page must remain usable during the relevant upstream failure. No external service or asset dependency may be mandatory for delivery.
+- This decision does not authorize arbitrary active code execution, a general website editor, automatic upstream-error interception, or a particular raw NGINX configuration mechanism.
+- No application code, page assets, release image, production configuration or runtime tests have been changed or produced.
+
+#### Required verification
+
+Generate each approved NPMi error status and Default Site response using real requests; verify default, branded, uploaded-static and applicable per-host page behavior, actual status codes, upstream-generated error preservation, security enforcement and local fallback. Exercise invalid/missing material, failed activation, management-origin isolation and authorization according to the approved implementation. Verify unrelated traffic and independent Admin operation during upstream outages, persistent asset behavior across recreation, and applicable supported environments. Review GOV-002 compliance. Record actual runtime evidence.
+
+### Q-021 — Advanced NGINX configuration
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How broadly should the approved custom-branded 503 page capability extend to NPMi-generated error and default-site pages?
+Should NPMi retain the familiar Advanced configuration field for administrator-authored NGINX directives?
 
-- A — Customizable 503 pages only, with the existing configurable Default Site and explicit 404 Hosts remaining separate capabilities. No shared custom-page library or broader error-page customization is included in this decision.
-- B — One simple reusable page customization facility for NPMi-generated 403, 404, 502, 503 and 504 responses and the Default Site. Provide built-in pages, basic branding fields (logo, title, message and colors), and optional upload of a self-contained static HTML page for advanced branding. Support global defaults and optional per-host selection/override where applicable. Preserve actual HTTP status codes, security policies, working local fallback pages and upstream responses by default; do not automatically intercept an application's own error pages. No general website builder or dynamic server-side template execution is included.
-- C — Another explicitly specified page-branding scope.
+- A — Retain a familiar, optional per-object Advanced field for raw NGINX directives in documented applicable configuration contexts. Restrict editing to explicitly authorized administrators, validate the complete candidate configuration and activate through immediate Save and Apply; preserve known-good state on failure. Reject unsupported or unsafe directives that could compromise management, host privileges, unrelated routes or controlled configuration. This is not unrestricted access to nginx.conf or arbitrary shell commands. Exact allowed directives, contexts and migration handling require qualification.
+- B — Structured native configuration only; no administrator-authored raw NGINX directives. Existing legacy snippets must be explicitly assessed and migrated or resolved without silent loss of behavior.
+- C — Another explicitly specified advanced configuration policy.
 
-Advice only: B is recommended because the owner already requires custom branded 503 pages and the existing feature inventory includes configurable Default Site behavior. A small shared branding facility avoids implementing separate editors for each status code and enables coherent customer-facing branding across common proxy-generated errors. A is the narrower alternative if branding is only needed for total upstream outage. Additional page types, editable fields, uploaded HTML, global/per-host selection and broader error customization are proposals, not approved by Q-019B alone. Any custom HTML mechanism must be designed with untrusted content and management-origin isolation in mind; exact validation, serving boundary, asset handling, error interception and page design remain OPEN. No separate service, website builder or external dependency is proposed.
+Advice only: A is recommended as a familiar escape hatch for legitimate unusual proxy requirements without building a dedicated structured UI for every NGINX directive. Keep it optional, scoped and administrator-controlled. NGINX syntax validation alone is not a security boundary; an otherwise syntactically valid directive may alter routing, access controls, file exposure or resource usage. The precise allowed contexts, directive policy, privilege model, conflict handling and legacy snippet compatibility require explicit resolution where material. Do not create a global arbitrary configuration editor, raw shell execution feature, plugin system or unrestricted host-file access. B is simpler and safer to constrain but may sacrifice existing flexibility. No raw configuration implementation, exact allowlist, exception or dependency is approved by this advice.
 
-Acceptance criteria: pending owner choice. Verify supported pages, actual status codes, local fallback during upstream failure, intended global/per-host behavior, safe handling of custom content, and preservation of upstream application responses unless an explicitly approved override applies. Keep ordinary configuration straightforward under GOV-002. No implementation is authorized.
+Acceptance criteria: pending owner choice. If retained, test allowed directives with real requests, rejected unsafe/context-invalid directives, attempts to bypass security or affect unrelated hosts, full candidate validation, failed activation and legacy migration. Verify that ordinary structured configuration requires no raw snippets. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
