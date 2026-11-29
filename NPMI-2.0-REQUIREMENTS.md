@@ -363,24 +363,70 @@ Build and inspect locally bundled assets; verify no unapproved frontend library 
 
 ### Q-006 — Docker networking model
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option C.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+How should NPMi interact with its host's network?
+
+- A — Host networking only.
+- B — Bridge networking only.
+- C — Support both, host networking default on supported native Linux hosts.
+- D — Support both, bridge networking default.
+- E — Another networking approach.
+
+Advice presented: support both using the same application image and implementation, with host networking as the default for supported native Linux installations and bridge networking as an alternative for explicit port mappings and network isolation. Host networking provides direct listeners without Docker port publication; bridge networking normally requires explicit host port publishing, including changes when new stream ports are exposed. Each mode needs independent qualification of firewall enforcement, original client IP visibility, streams and IPv6. Docker Desktop is not equivalent to native Linux host networking. This advice does not approve unrelated privileges or platforms.
+
+#### Owner's verbatim answer
+
+> Q-006 — My decision: Support both, host networking default
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-001 | NPMi 2.0 MUST officially support Docker host networking and Docker bridge networking. | Independent fresh-install and runtime qualification on each approved mode and platform; both modes documented and available to operators. |
+| DEP-002 | Host networking MUST be the default deployment mode on supported native Linux Docker hosts. Bridge networking MUST be an explicitly selectable supported alternative, not an unofficial workaround. | Inspect default installation configuration and exercise fresh installations using the default and explicit bridge selection. |
+| DEP-003 | Both network modes MUST satisfy the approved single-container application architecture and use the same NPMi application implementation and released image for a given platform. A separate mandatory firewall or frontend container is prohibited under LOCK-001. | Compare image digests on equivalent platform deployments, inspect running container inventory, and exercise the same management and routing functionality in each mode. |
+| DEP-004 | NPMi MUST distinguish the actual network mode and accurately report mode-specific capabilities and limitations. It MUST NOT claim an unpublished bridge port is externally reachable, mistake a container address for a physical host address, or report firewall enforcement or original source IP visibility that has not been established. | Runtime tests of mode detection, published/unpublished ports, client IP visibility, firewall capability reporting, and unsupported/degraded cases. Exact UI representation remains OPEN. |
+| DEP-005 | Both network modes MUST undergo independent qualification against approved routing, stream, management access, IPv4/IPv6, firewall, update and data-preservation requirements as those requirements are established. | Published mode-specific test matrix and actual runtime evidence; unsupported behavior or conflicting requirements require explicit owner resolution before release. |
+
+#### Scope, restrictions and operational implications
+
+- Native Linux host networking shares the host network namespace. Port conflicts are host-wide and must not be treated like bridge port mappings. Bridge mode uses explicit Docker publication for externally accessible listeners unless a separately approved routing topology provides access.
+- The networking decision does not authorize privileged containers, NET_ADMIN, Docker socket access, host firewall modification, arbitrary host-wide rules, changes to Docker-managed chains, or access to unrelated containers. Permissions and firewall boundaries are separate decisions.
+- A bridge-mode stream may require deployment-level port publication and container replacement. Whether this is managed automatically, and the mechanism and interruption policy, remain OPEN.
+- Source IP preservation, IPv6 capability and protection must be verified for actual network topology; do not promise that Docker Desktop host networking provides direct host interface access or native Linux packet-filtering semantics.
+- Default ports, configurable bindings, management exposure restrictions, named/custom networks, migration between modes, supported platforms, minimum Docker/kernel versions, and handling of unsupported host networking remain OPEN.
+- Preserve existing installation data, certificates, peer identity and role under LOCK-005. This answer does not authorize changing network mode on any running installation or silently modifying existing deployments.
+- Options A, B and D are not the approved deployment strategy. Additional network drivers are not approved by this decision.
+
+#### Required verification
+
+On approved platforms, deploy identical release images in isolated host-network and bridge-network fixtures; verify default/explicit mode selection, direct independent management availability, HTTP/HTTPS and each approved stream protocol, listener collisions and port exposure, persistence across restart/update, and accurate mode-specific diagnostic status. Test firewall boundaries and IPv6 when their requirements are approved, including assurance that unrelated host services and Docker networks are not modified. Document expected platform limitations separately from defects and obtain approval for any feature exceptions. No installation, implementation or runtime testing is claimed here.
+
+### Q-007 — Supported Docker platforms and CPU architectures
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Which Docker network modes should NPMi 2.0 officially support?
+Which environments should be officially supported and qualified for NPMi 2.0?
 
-- A — Host networking only. On native Linux, NGINX listens directly on host addresses/ports; adding a stream does not require Docker port publishing. Shared host network namespace requires careful firewall and privilege boundaries. Port conflicts are host-wide.
-- B — Bridge networking only. Docker network isolation and explicit published ports; custom external stream ports normally require changes to Docker port publishing and container recreation. Source IP and firewall behavior must be qualified for supported topologies.
-- C — Both, with host networking the recommended/default deployment on supported native Linux hosts and bridge networking an explicitly supported alternative. Both modes require independent qualification, documentation and truthful capability reporting.
-- D — Both, with bridge networking as the recommended/default deployment and host networking as an alternative.
-- E — Another explicitly specified deployment model.
+- A — Native Linux Docker Engine on AMD64 and ARM64 only, across compatible distributions; host and bridge networking.
+- B — Native Linux Docker Engine on AMD64 and ARM64 as the full-feature production target; additionally qualify Docker Desktop in Linux-container mode on Windows/macOS and compatible Linux-based NAS environments, with explicit documented mode and feature limitations and no unsupported parity claims.
+- C — All of B plus ARMv7 (32-bit ARM), with separate build and runtime qualification.
+- D — AMD64 only on native Linux Docker Engine.
+- E — Another explicitly specified platform/architecture policy.
 
-Advice only: C is proposed to preserve direct host listener behavior for dedicated production reverse proxies and offer a portable alternative for deployments needing port mappings or Docker network isolation. Supporting both increases test and maintenance obligations. Native Linux host networking and Docker Desktop host networking have materially different capabilities; no assumption of equivalent firewall behavior is permitted. A chosen mode does not authorize host-wide firewall changes, Docker socket access or arbitrary privileged execution. Exact OS/platform coverage, interface bindings, port defaults, network privileges, firewall scope and migration behavior remain OPEN.
+Advice only: B is proposed to retain multiarchitecture portability and avoid tying the product to one Linux distribution or server. It preserves a clear native-Linux production reference while recognizing that Desktop and NAS environments may not expose the same kernel capabilities, host interfaces, filesystem semantics or permissions. Each advertised platform must have real qualification evidence; a successfully built image is not proof of platform support. If full feature parity is required on every platform, the feasibility and resulting support scope must be explicitly resolved rather than assumed. Windows-native containers are not proposed; Docker Desktop would run Linux containers. Exact supported distributions, NAS products, minimum versions, rootless support, feature exceptions and installation mechanisms remain OPEN.
 
-Technical references (consulted 2026-11-29):
+Official references checked 2026-11-29:
 - https://docs.docker.com/engine/network/drivers/host/
-- https://docs.docker.com/engine/network/drivers/bridge/
-- https://docs.docker.com/engine/network/port-publishing/
-- https://docs.docker.com/engine/network/packet-filtering-firewalls/
+- https://docs.docker.com/build/building/multi-platform/
+- https://docs.docker.com/desktop/features/networking/
 
-Acceptance criteria: pending explicit owner choice. Each approved mode must be qualified separately against the subsequent feature, firewall, deployment and update requirements; unsupported functionality must not be silently advertised as working.
+Acceptance criteria: pending explicit owner platform decision and subsequent compatibility matrix.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
