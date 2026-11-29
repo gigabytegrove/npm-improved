@@ -1483,17 +1483,65 @@ Use actual TCP and UDP client/backend fixtures to qualify single and multiple de
 
 ### Q-025 — Active health checks for Streams
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Active TCP health checks with automatic failover and recovery: optional TCP connection probes, configurable interval, timeout and consecutive failure/recovery thresholds, automatic exclusion and reentry for eligible pooled backends, and single-destination monitoring. UDP retains qualified native passive behavior.
+- B — Active TCP and protocol-specific UDP health checks: all of A plus meaningful UDP request/response probes.
+- C — Passive stream health detection only.
+- D — Custom stream health check requirements.
+
+Advice presented: extend the approved first-party Go health-check capability to TCP connection probes, sharing the existing health-state and activation mechanisms where appropriate. A successful TCP connection establishes transport reachability, not application health. Reliable active UDP checks generally require protocol-specific request/response validation; avoid introducing a comprehensive monitoring system. Illustrated settings and backend addresses were examples, not approved defaults.
+
+#### Owner's verbatim answer
+
+> Q-025 — My decision: Active TCP health checks with automatic failover and recovery
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-098 | NPMi MUST provide optional active TCP connection health checks for TCP stream backends, including single-destination streams and individual members of multi-backend pools. Probes MUST run independently of incoming customer traffic and use the approved integrated first-party Go health-check capability within the single application container. | Observe scheduled TCP connection attempts with no customer traffic; verify individual backend results and single-destination monitoring; inspect actual runtime/deployment inventory for absence of additional required services. |
+| PRX-099 | Active TCP checks MUST provide validated configuration for check interval, connection timeout and consecutive failure/recovery thresholds, with documented practical defaults. Exact defaults and permitted ranges remain OPEN. | Change each supported setting and observe actual probe timing and threshold transitions; reject invalid values and verify settings persist across restart/recreation. |
+| PRX-100 | For TCP pools with active checks enabled, a backend meeting the approved failure threshold MUST automatically be excluded from new connections; an eligible backend meeting the recovery threshold MUST automatically return to routing eligibility, subject to configured enabled/disabled state and primary/backup role. No manual Apply action may be required. | Use distinguishable TCP backends, induce failure and recovery without customer-triggered detection, then establish new connections and verify actual destinations, primary/backup behavior and restoration. Verify disabled backends are not re-enabled. |
+| PRX-101 | Health-driven stream routing changes MUST use the approved validated activation and recovery mechanism, with coordinated and bounded transitions resistant to flapping, stale results and concurrent operator edits. A successful probe MUST NOT be reported as successful routing recovery before activation is verified. | Inject rapid failures/recoveries, delayed probe results, simultaneous edits and failed activation; verify bounded changes, last known-good preservation, effective destinations and truthful management status. |
+| PRX-102 | TCP health status MUST distinguish successful transport connection, failed or timed-out connection, unknown/stale monitoring state, administrative disablement and effective routing eligibility. It MUST NOT imply that a successful TCP connection establishes application-level health or that a single destination has an alternate backend. | Test a TCP listener whose application is not functioning, connection refusal, timeout, interrupted monitoring, disabled backends and a failed single-destination stream; compare reported status with observed transport and routing behavior. |
+| PRX-103 | UDP streams MUST retain qualified native passive failure and failover behavior. Active UDP protocol-specific probes are outside this approved scope and MUST NOT be introduced without explicit owner approval. NPMi MUST NOT report UDP application health from mere datagram transmission or claim the same failure guarantees as TCP. | Exercise real UDP forwarding and supported passive failure cases; review UI/API and diagnostics for accurate protocol distinctions and absence of unapproved active UDP probe controls. |
+| PRX-104 | Active TCP monitoring and recovery MUST preserve independent administration, unrelated proxy and stream traffic, operator-defined configuration, selective privileges and the approved single-container architecture. Reuse the common health-check architecture rather than creating a separately deployed monitoring or orchestration system. | Induce monitoring failure, TCP backend failure and failed configuration activation while exercising unrelated healthy services and Admin; inspect runtime/dependency inventory and configuration persistence. |
+| PRX-105 | NPMi MUST document and qualify actual new-connection behavior when no eligible TCP stream backend remains, including automatic recovery. It MUST NOT apply the HTTP 503 page policy to arbitrary Layer 4 traffic, claim successful failover with no eligible backend, or promise transparent transfer of established TCP sessions. Exact client-visible failure handling remains OPEN. | Fail all backends and observe actual connection behavior, health status and recovery after a backend qualifies; test established-session interruption separately; verify unrelated services remain operational. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved. B and C are not approved. Preserve the practical stream forwarding, balancing and passive failure requirements PRX-091–097 and the approved HTTP health-check requirements PRX-037–053.
+- Active TCP checks are transport-level connection probes, not application-specific request scripts, TLS certificate verification probes, SMTP/DNS protocol monitoring, or a general-purpose monitoring platform. Additional probe types require approval.
+- The approved automatic exclusion and recovery policy concerns new connections; established sessions may fail when a backend fails, and cannot generally be migrated transparently.
+- Exact default intervals/timeouts/thresholds, initial unknown/stale state handling, activation implementation and all-backends-unavailable behavior remain OPEN where material. Keep the operator-facing configuration simple under GOV-002.
+- UDP passive detection is not equivalent to TCP connection checks. No active UDP probes or new protocol-specific monitoring dependencies are authorized.
+- TLS termination, SNI-based routing, PROXY protocol, original client IP handling and stream-specific security controls remain separate decisions. No specific NGINX module or extra runtime privilege is approved.
+- No application code, live node, deployment, release image or runtime tests have been changed or produced by recording this decision.
+
+#### Required verification
+
+Qualify real scheduled TCP connection checks with no customer traffic, configurable timing and thresholds, failure/recovery transitions, automatic exclusion and reentry using new TCP sessions, primary/backup semantics, single-destination monitoring, disabled members, stale results, flapping and activation failures. Verify accurate transport-level status, unchanged unrelated traffic and independent Admin operation. Exercise all-backends-unavailable behavior once specified and record limitations for established sessions. Test UDP passive behavior separately without claiming active UDP coverage. Record actual traffic, probe, configuration and process evidence across applicable supported platform/network modes.
+
+### Q-026 — Stream TLS passthrough and SNI routing
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Should the already approved active health-check capability also support TCP/UDP Streams, and if so at what practical scope?
+Beyond ordinary TCP/UDP forwarding, should NPMi support routing encrypted TCP connections by the hostname in the TLS ClientHello (SNI)?
 
-- A — Optional TCP connection health checks for TCP streams, integrated into the existing first-party health-check capability. Use configurable interval, timeout and consecutive failure/recovery thresholds with documented defaults. For enabled multi-backend TCP pools, automatically exclude failed backends from new connections and restore eligible recovered backends through the approved activation workflow. Support single-destination monitoring without implying redundancy. A successful TCP connection indicates transport reachability only, not application health. UDP retains its qualified native passive behavior; do not claim a generic UDP active health check.
-- B — Everything in A plus optional UDP active checks using an explicitly supported request/expected-response protocol or probe format. No UDP endpoint may be declared healthy merely because a datagram was sent. Exact supported protocols and safe probe behavior require separate explicit approval.
-- C — Retain native passive stream failure detection and failover only; active health checks remain limited to HTTP/HTTPS proxy upstreams.
-- D — Another explicitly specified stream health-check scope.
+- A — Familiar port-based stream forwarding, including ordinary TLS passthrough to the selected backend. No native SNI-based stream routing or stream TLS termination is added by this decision. Keep TCP streams transparent and retain the already approved load balancing and health checks.
+- B — Port-based forwarding plus optional TLS SNI-based passthrough routing: use the client-supplied visible SNI hostname to select a configured TCP backend or compatible backend pool on a shared listener, without terminating or decrypting TLS. Provide a straightforward hostname-to-destination mapping and explicit unmatched/no-SNI behavior. Preserve ordinary streams; do not add a generalized conditional routing editor or stream TLS termination by implication.
+- C — Another explicitly specified TLS stream routing scope.
 
-Advice only: A is recommended under GOV-002. TCP connection probes are a practical extension of the existing active health-check feature, useful for detecting unavailable stream backends without waiting for customer connections. Reuse the common health state, thresholds and activation mechanism instead of introducing another monitoring service. Generic UDP has no connection handshake, so reliable active checks generally need a meaningful protocol-specific response; B adds complexity and C avoids it entirely at the cost of proactive TCP detection. No active stream probing, protocol-specific UDP checks, application-level TCP scripts, TLS health-check options, external controller, default probe values or concrete routing mechanism is approved by this advice. HTTP 503 handling must not be applied to arbitrary TCP/UDP protocols. Exact all-backends-unavailable stream behavior and source-IP/TLS handling remain OPEN.
+Advice only: B is recommended if multiple TLS services need to share the same IP and TCP port while keeping certificates and TLS termination at their own backends. Native NGINX Open Source ssl_preread capability can inspect supported ClientHello metadata without terminating TLS, provided the qualified build includes the necessary module. This is useful for implicit TLS services with visible SNI, but it does not identify arbitrary TCP or UDP traffic, plaintext protocol negotiation, all STARTTLS sessions, or a hostname hidden by encrypted ClientHello. A is the simpler alternative when each service can use its own IP/port. Do not confuse SNI routing with HTTP host routing or treat untrusted client-supplied SNI as authentication. Exact supported hostname matching, fallback, shared-listener conflict rules, pool integration, module/build qualification and TLS termination remain OPEN. No new service, dependency, TLS interception or enterprise rule engine is proposed.
 
-Acceptance criteria: pending explicit owner choice. If active stream probes are approved, demonstrate real scheduled probes without customer traffic, truthful transport-level health status, automatic exclusion/reentry for eligible pooled backends, bounded changes during flapping, and preservation of unrelated services. If UDP active checks are approved, require meaningful response validation rather than send success. Qualify actual new-session behavior and clearly document limitations for established sessions. No implementation is authorized.
+Technical reference for qualification: https://nginx.org/en/docs/stream/ngx_stream_ssl_preread_module.html
+
+Acceptance criteria: pending owner choice. Verify ordinary encrypted TCP passthrough using real TLS clients and backends; if B is approved, test distinct visible SNI names on the same listener, selected backend certificates and unchanged TLS termination at the backend, no-SNI/unmatched behavior and listener conflicts. Verify existing stream balancing, health checks, unrelated traffic and independent administration remain functional. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
