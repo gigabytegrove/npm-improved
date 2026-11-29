@@ -644,17 +644,61 @@ Use the same release image and equivalent settings for a bind-mounted deployment
 
 ### Q-010 — Listener ports and address binding
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option B.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Fixed internal listener ports: HTTP 80, HTTPS 443, Admin 81, with bridge host-port remapping.
+- B — Fully configurable ports and IP address binding: retain default HTTP 80, HTTPS 443, Admin 81; allow independent configuration of all three listeners and selectable local IP addresses.
+- C — Fixed traffic listener ports, configurable independent Admin listener.
+- D — Custom listener requirements.
+
+Advice presented: option B accommodates dedicated public IP addresses, hosts with multiple network interfaces, parallel test deployments, and shared Docker hosts using the same image. Host networking allows direct binding to available addresses; in bridge mode the external host address and port are Docker publication settings, separate from the container's own listener address and port. The example interface was illustrative, not an approved page design. Management exposure, TLS, firewall enforcement and runtime port changes are separate decisions.
+
+#### Owner's verbatim answer
+
+> Q-010 — My decision: Fully configurable ports and IP address binding
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| DEP-032 | Default TCP listener ports MUST be HTTP 80, HTTPS 443 and the independent Go Admin service 81. | Fresh default deployment demonstrates the three actual listeners and their distinct service responsibilities in each approved network mode, subject to expressly approved platform exceptions. |
+| DEP-033 | HTTP, HTTPS and Admin listener ports MUST each be independently configurable. Neither host networking nor bridge networking may force a fixed internal traffic listener port or require rebuilding the application image to change it. | Configure nondefault ports individually and in combination; verify successful HTTP, HTTPS and direct management connections with the same release image. |
+| DEP-034 | NPMi MUST support selecting specific available IPv4 and IPv6 local listener addresses for the HTTP, HTTPS and Admin services, independently of one another, subject to the previously approved platform capability policy. | Exercise distinct local addresses, wildcard and specific-address configurations as applicable, dual-stack behavior, and address availability errors. Verify observed sockets and reachability rather than configuration text alone. |
+| DEP-035 | In host mode, listener configuration MUST apply to addresses actually available in the host network namespace. In bridge mode, the application listener configuration MUST distinguish container-local bindings from Docker host publication addresses and ports. Both MUST be configurable through the approved deployment contract where supported. | Verify effective NGINX and Go listener addresses, Docker Compose resolved mappings and actual connections from authorized external test clients; reject or accurately report unavailable bindings and unpublished ports. |
+| DEP-036 | Admin listener configuration MUST remain independent of NGINX and must not require routing management traffic through the proxy engine. A change to the Admin listener MUST NOT require changing the NGINX reverse proxy configuration solely to serve that management endpoint. | Change the Admin listener independently, verify traffic listener configuration remains intact, and demonstrate authorized direct management access on the configured address and port during NGINX failure. |
+| DEP-037 | Listener changes MUST preserve existing proxy definitions, persistent data, certificates and cluster identities. Invalid, unavailable or conflicting address/port settings MUST be reported truthfully without silently choosing another port or destroying existing configuration. | Test occupied ports, absent local addresses, overlapping bindings, invalid input, failed reconfiguration and container recreation; compare durable state and validate accurate error messages. The exact change/rollback procedure remains OPEN. |
+
+#### Scope, restrictions and operational implications
+
+- This decision selects configurable listener ports and IP bindings, not unconditional public exposure of the management service. The default bind addresses, trusted sources, initial setup access and Admin HTTPS policy remain OPEN.
+- Do not confuse a port being configured or a socket listening with public reachability or permitted firewall access. Host and bridge network modes retain their distinct semantics under DEP-001–005.
+- Changing external Docker publication can require container recreation; the owner has not yet selected an in-app network reconfiguration or Docker access mechanism. Do not promise zero downtime or automatic host changes.
+- HTTP/HTTPS traffic binding does not decide per-route IP selection, arbitrary stream port policies, ACME validation on nonstandard ports, or automatic firewall rule changes. These remain separate questions.
+- The same application image must support all approved configurations. No new mandatory container, host-wide privilege, or platform-specific feature exclusion is authorized.
+- No actual listener, Compose file, application code, firewall rule, or running deployment has been changed. No runtime test has been executed.
+
+#### Required verification
+
+Qualify default and independently customized listeners in host and bridge modes across applicable approved environments. Verify actual listening sockets, IPv4/IPv6 connections, distinct local IP assignments, bridge publication mapping, HTTP/HTTPS behavior, authorized management accessibility, conflicts, and persistent state after restart/recreation. Repeat the independent Go Admin fault-injection tests while NGINX is stopped or crashed. Document any platform capability difference and obtain explicit owner approval before accepting exceptions.
+
+### Q-011 — Default administrative network access
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-How should NPMi configure its HTTP, HTTPS and independent administration listeners?
+How should the independent Admin service restrict network access before and after initial setup?
 
-- A — Fixed HTTP 80, HTTPS 443 and Admin 81 internally. Host networking uses these fixed host ports; bridge deployments can change published host ports through Compose.
-- B — Default HTTP 80, HTTPS 443 and Admin 81, with all three configurable as part of deployment settings in either approved network mode. Support selectable local listener addresses for deployments with multiple IPs/interfaces, subject to actual network namespace capabilities. Preserve independent administration and existing configuration when settings change.
-- C — Default HTTP 80 and HTTPS 443, fixed traffic listener ports internally, with configurable independent Admin port and address binding. Bridge host mappings remain configurable.
-- D — Another explicitly specified listener policy.
+- A — Localhost only by default; remote administration requires explicitly enabling access through a trusted interface, VPN, or other approved connection.
+- B — Trusted-network access by default: require explicitly configured management source IPs/CIDRs, with loopback-only initial access when no trusted network has been configured. Standard/Guided installation and direct Compose must provide a documented, usable first-access path. Administrators may deliberately expand or change trusted sources; public exposure is not automatic.
+- C — Listen on all available addresses by default and rely on application authentication and the operator's external firewall/network controls; source restrictions may be configured optionally.
+- D — Another explicitly specified access model.
 
-Advice only: B is recommended because it supports dedicated proxy servers, parallel test instances, port conflicts and hosts with multiple assigned public/private addresses without maintaining distinct images or forcing a different network mode. Host networking requires actual local address availability; bridge-mode host IP binding is a deployment-level publication setting, not an assumed container interface address. Traffic listeners and the independent Go Admin listener must be independently configurable without routing admin through NGINX. Configuring a port or bind address does not itself authorize public management exposure. Defaults for bind addresses, management allowlists, admin TLS, automated runtime reconfiguration, conflict handling, stream listener policy, and required firewall/Docker privileges remain OPEN.
+Advice only: B is recommended because NPMi is intended for both dedicated public-IP servers and ordinary private-network Docker deployments. It allows convenient administration from a deliberately selected management network without automatically exposing the Admin UI to every public interface. Unlike assuming that all private IP ranges are trustworthy, explicit source configuration can reflect the actual deployment. Do not automatically guess trusted networks. The exact trust enforcement layer, secure bootstrap procedure, remote/proxy source handling, management TLS, firewall integration and lockout recovery remain OPEN. The access restriction must not rely on NGINX availability, and must remain honest about source IP visibility in bridge or Desktop deployments. An application access check and a network firewall are distinct controls; neither is approved as a specific implementation by this advice.
 
-Acceptance criteria: pending explicit owner answer. Later qualification must verify actual listener bindings, default ports, alternative ports, address availability, collision handling, mode-specific publication and independent management access during proxy failure. No deployment or network change is authorized by this question.
+Acceptance criteria: pending explicit owner choice. Qualification must verify initial access, authorized and unauthorized remote sources, IPv4/IPv6, supported network modes, NGINX failure, safe management changes and recovery under the later approved security requirements.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
