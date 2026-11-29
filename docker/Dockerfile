@@ -73,10 +73,9 @@ RUN yarn locale-compile && yarn vitest run src/pages/Settings/Firewall.test.ts s
 
 FROM ${BASE_IMAGE}
 # Fixed release baseline; do not use the preceding NPMi release as a base.
-ENV NPM_DOCKER_NETWORK_MODE=host
 COPY docker/rootfs/ /
 RUN rm -f /etc/nginx/conf.d/dev.conf /etc/nginx/conf.d/production.conf \
-    && apt-get update && apt-get install -y --no-install-recommends nftables \
+    && apt-get update && apt-get install -y --no-install-recommends nftables procps \
     && rm -rf /var/lib/apt/lists/* \
     && chmod 0755 /etc/s6-overlay/s6-rc.d/firewall/run \
     && command -v nft

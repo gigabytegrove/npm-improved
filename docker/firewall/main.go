@@ -177,7 +177,7 @@ func liveRuleset() (string, error) {
 func writeStatus(state, hash string, err error) {
   status := map[string]any {
     "checkedAt": time.Now().UTC().Format(time.RFC3339),
-    "state": state, "policyHash": hash,
+    "state": state, "policyHash": hash, "engine": "integrated-host",
   }
   if err != nil { status["error"] = err.Error() }
   if state == "active" {

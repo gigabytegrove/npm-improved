@@ -1,11 +1,22 @@
 #!/bin/bash
-
-OK=$(curl --silent "http://127.0.0.1:${NPM_ADMIN_PORT:-81}/api/" | jq --raw-output '.status')
-
-if [ "$OK" == "OK" ]; then
-	echo "OK"
-	exit 0
-else
-	echo "NOT OK"
-	exit 1
+set -eu
+if [ "${NPM_DOCKER_NETWORK_MODE:-}" != host ]; then
+  echo "NPMi requires host networking"
+  exit 1
 fi
+if ! nft list tables >/dev/null 2>&1; then
+  echo "Integrated firewall requires NET_ADMIN"
+  exit 1
+fi
+status=/data/instance-security/firewall/status.json
+if ! jq -e '.engine == "integrated-host" and (.state == "active" or .state == "deferred" or .state == "confirmation_expired") and ((now - (.checkedAt | fromdateiso8601)) < 20) and ((now - (.checkedAt | fromdateiso8601)) >= 0)' "$status" >/dev/null 2>&1; then
+  echo "Integrated firewall has not verified its current policy"
+  exit 1
+fi
+if ! pgrep -x nginx >/dev/null; then
+  echo "Nginx is not running"
+  exit 1
+fi
+OK=$(curl --fail --silent --max-time 5 "http://127.0.0.1:${NPM_ADMIN_PORT:-81}/api/" | jq --raw-output '.status')
+[ "$OK" = OK ] || { echo "NOT OK"; exit 1; }
+echo OK

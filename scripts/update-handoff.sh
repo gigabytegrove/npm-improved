@@ -18,6 +18,37 @@ PREVIOUS_ENV="$ROOT/.env.npm-update-previous"
 ROLLBACK_SOURCE_ENV="$ROOT/.env.npm-update-rollback-source"
 FIREWALL_OVERLAY="$(dirname "$0")/compose.firewall.yaml"
 FIREWALL_IMAGE_PREFIX="ghcr.io/gigabytegrove/npm-improved-firewall:"
+DISPATCH="$(dirname "$0")/host-update-dispatch.py"
+TRANSITION=0
+OLD_FIREWALL=""
+OLD_FW_RUNNING=0
+OLD_HOST=0
+DB_CHANGED=0
+
+is_integrated_release() {
+  python3 - "$1" <<'PY'
+import re, sys
+match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:-(?:alpha|beta|rc)\.\d+)?", sys.argv[1])
+sys.exit(0 if match and tuple(map(int, match.groups())) >= (1, 8, 2) else 1)
+PY
+}
+
+is_host_compose() {
+  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config --format json 2>/dev/null | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["services"]["app"].get("network_mode") == "host" else 1)' 2>/dev/null
+}
+
+read_transition() {
+  old_ifs="$IFS"; IFS="|"
+  read -r OLD_FIREWALL OLD_FW_RUNNING OLD_HOST DB_CHANGED <<EOF
+$1
+EOF
+  IFS="$old_ifs"
+}
+
+verify_integrated_image() {
+  [ "$(docker image inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$1")" = "single-container-host" ] &&
+  [ "$(docker image inspect --format '{{len .RootFS.Layers}}' "$1")" -le 100 ]
+}
 
 is_prerelease() {
   printf '%s\n' "$1" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+$'
@@ -109,7 +140,9 @@ set_env() {
 }
 
 compose() {
-  if grep -Eq '^  firewall:' "$COMPOSE_FILE"; then
+  if is_host_compose; then
+    docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  elif grep -Eq '^  firewall:' "$COMPOSE_FILE"; then
     docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
   elif [ -r "$FIREWALL_OVERLAY" ]; then
     docker compose -f "$COMPOSE_FILE" -f "$FIREWALL_OVERLAY" --env-file "$ENV_FILE" "$@"
@@ -220,7 +253,7 @@ load_release_bundle() {
 		return 1
 	fi
 
-  if is_prerelease "$version" && ! docker image inspect "${FIREWALL_IMAGE_PREFIX}${version}" >/dev/null 2>&1; then
+  if is_prerelease "$version" && ! is_integrated_release "$version" && ! docker image inspect "${FIREWALL_IMAGE_PREFIX}${version}" >/dev/null 2>&1; then
     RELEASE_BUNDLE_ERROR="The prerelease archive does not contain its matching firewall image."
     return 1
   fi
@@ -256,6 +289,13 @@ restore_previous() {
 	fi
 
 	cp "$PREVIOUS_ENV" "$ENV_FILE"
+  if [ "$TRANSITION" -eq 1 ]; then
+    restored="$(python3 "$DISPATCH" --restore-host-compose "$COMPOSE_FILE" "$PREVIOUS_IMAGE")" || return 1
+    read_transition "$restored"
+    if [ "$DB_CHANGED" -eq 1 ]; then
+      compose up -d --no-deps --no-build --pull never --wait --wait-timeout 120 db || return 1
+    fi
+  fi
 	write_status "rolling_back" "The new container did not pass verification. Restoring the previous image." "$1"
 	if ! compose config --quiet; then
 		return 1
@@ -264,7 +304,9 @@ restore_previous() {
 		return 1
 	fi
   PREVIOUS_TARGET="$(get_env NPM_IMAGE)"
-  if is_prerelease "${PREVIOUS_TARGET##*:}" && has_firewall_service; then
+  if [ "$TRANSITION" -eq 1 ] && [ "$OLD_FW_RUNNING" -eq 1 ] && [ "$OLD_HOST" -eq 0 ]; then
+    compose up -d --no-deps --no-build --force-recreate firewall || return 1
+  elif [ "$TRANSITION" -eq 0 ] && is_prerelease "${PREVIOUS_TARGET##*:}" && ! is_integrated_release "${PREVIOUS_TARGET##*:}" && has_firewall_service; then
     compose up -d --no-deps --no-build --force-recreate firewall || return 1
   fi
 	ROLLBACK_CID="$(wait_healthy || true)"
@@ -303,8 +345,14 @@ case "$ACTION" in
       write_status "failed" "Update rejected." "Target image is not an official NPMi release version." "" "$SOURCE_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
       exit 1
     fi
+    case "$TARGET_VERSION" in v1.8.1|v1.8.1-*)
+      write_status "failed" "Update rejected." "NPMi v1.8.1 was withdrawn." "" "$SOURCE_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+      exit 1;;
+    esac
+    INTEGRATED=0
+    is_integrated_release "$TARGET_VERSION" && INTEGRATED=1
     PRERELEASE=0
-    if is_prerelease "$TARGET_VERSION"; then
+    if is_prerelease "$TARGET_VERSION" && [ "$INTEGRATED" -eq 0 ]; then
       PRERELEASE=1
       if ! has_firewall_service; then
         write_status "failed" "Prerelease requirements unavailable." "The native host updater has no instance firewall companion." "" "$SOURCE_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -398,8 +446,13 @@ case "$ACTION" in
 		fi
 		rm -f "$PULL_LOG"
 
-    if [ "$PRERELEASE" -eq 1 ] && ! docker image inspect "${FIREWALL_IMAGE_PREFIX}${TARGET_VERSION}" >/dev/null 2>&1; then
+    if [ "$PRERELEASE" -eq 1 ] && [ "$INTEGRATED" -eq 0 ] && ! docker image inspect "${FIREWALL_IMAGE_PREFIX}${TARGET_VERSION}" >/dev/null 2>&1; then
       write_status "failed" "Prerelease image unavailable." "The matching firewall companion is missing." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+      exit 1
+    fi
+
+    if [ "$INTEGRATED" -eq 1 ] && ! verify_integrated_image "$TARGET_IMAGE"; then
+      write_status "failed" "Update image rejected." "The release is not a bounded, integrated NPMi image." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
       exit 1
     fi
 
@@ -411,6 +464,18 @@ case "$ACTION" in
 		if [ "$REINSTALL" = "1" ] && [ "$PREVIOUS_IMAGE" = "npm-improved:local" ]; then
 			set_env NPM_IMAGE "$PREVIOUS_IMAGE" "$PREVIOUS_ENV"
 		fi
+    if [ "$INTEGRATED" -eq 1 ]; then
+      OLD_CID="$(compose ps -q app)"
+      OLD_INTEGRATED="$(docker inspect --format '{{index .Config.Labels "io.gigabytegrove.npmi.deployment"}}' "$OLD_CID" 2>/dev/null || true)"
+      if [ "$OLD_INTEGRATED" != "single-container-host" ] || ! is_host_compose; then
+        if ! transition="$(python3 "$DISPATCH" --prepare-host-compose "$ROOT" "$COMPOSE_FILE" "$OLD_CID" "$PREVIOUS_IMAGE" 2>"$ROOT/data/update-pull.log")"; then
+          write_status "failed" "Host-network conversion preflight failed." "$(tail -n 3 "$ROOT/data/update-pull.log")" "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          exit 1
+        fi
+        read_transition "$transition"
+        TRANSITION=1
+      fi
+    fi
 		set_env NPM_IMAGE "$TARGET_IMAGE"
     if [ "$PRERELEASE" -eq 1 ]; then
       set_env NPM_FIREWALL_IMAGE "${FIREWALL_IMAGE_PREFIX}${TARGET_VERSION}"
@@ -419,12 +484,27 @@ case "$ACTION" in
 		write_status "staging" "The update image is ready from ${UPDATE_SOURCE:-the official release channel}. Preparing the replacement container."
 		if ! compose config --quiet; then
 			cp "$PREVIOUS_ENV" "$ENV_FILE"
+      if [ "$TRANSITION" -eq 1 ]; then
+        python3 "$DISPATCH" --restore-host-compose "$COMPOSE_FILE" "$PREVIOUS_IMAGE" >/dev/null || true
+      fi
 			write_status "failed" "The target deployment configuration is invalid." "Docker Compose rejected the updated image configuration." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 			exit 1
 		fi
 
 		write_status "restarting" "Replacing NPM Improved. The Control Center will reconnect automatically."
-    if has_firewall_service; then
+    if [ "$TRANSITION" -eq 1 ]; then
+      if [ "$OLD_FW_RUNNING" -eq 1 ] && ! docker stop "$OLD_FIREWALL" >/dev/null; then
+        cp "$PREVIOUS_ENV" "$ENV_FILE"
+        python3 "$DISPATCH" --restore-host-compose "$COMPOSE_FILE" "$PREVIOUS_IMAGE" >/dev/null || true
+        write_status "failed" "Legacy firewall could not be stopped." "Existing application image was not replaced." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        exit 1
+      fi
+      if [ "$DB_CHANGED" -eq 1 ] && ! compose up -d --no-deps --no-build --pull never --wait --wait-timeout 120 db; then
+        if restore_previous "Existing database could not become healthy after local port mapping."; then STATE=rolled_back; else STATE=failed; fi
+        write_status "$STATE" "Database networking verification failed." "The existing database volume was retained." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        exit 1
+      fi
+    elif has_firewall_service; then
       compose stop firewall >/dev/null 2>&1 || true
     fi
 		if ! compose up -d --no-deps --no-build --force-recreate app; then
@@ -468,6 +548,7 @@ case "$ACTION" in
 		fi
 
 		if ! assert_preserved_mounts "$NEW_CID"; then
+      restore_previous "$PERSISTENCE_ERROR" || true
 			write_status "failed" "Update failed persistent volume verification." "$PERSISTENCE_ERROR" "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 			exit 1
 		fi
@@ -492,6 +573,19 @@ case "$ACTION" in
 			exit 1
 		fi
 
+    if [ "$INTEGRATED" -eq 1 ]; then
+      if [ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$NEW_CID")" != host ] || ! docker exec "$NEW_CID" /usr/bin/check-health >/dev/null; then
+        if restore_previous "Integrated host firewall or networking verification failed."; then STATE=rolled_back; else STATE=failed; fi
+        write_status "$STATE" "Integrated deployment verification failed." "Expected host networking and a healthy integrated firewall." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        exit 1
+      fi
+      if [ "$TRANSITION" -eq 1 ] && [ -n "$OLD_FIREWALL" ]; then
+        if ! docker rm "$OLD_FIREWALL" >/dev/null; then
+          write_status "failed" "Integrated application is healthy but legacy firewall cleanup failed." "The old firewall container is stopped; remove only that container." "$PREVIOUS_IMAGE" "$PREVIOUS_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "$TARGET_DIGEST" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          exit 1
+        fi
+      fi
+    fi
 		if [ "$REINSTALL" = "1" ]; then
 			SUCCESS_MESSAGE="Reinstalled $TARGET_VERSION successfully from the published release."
 		else
@@ -508,6 +602,10 @@ case "$ACTION" in
 
 		CURRENT_IMAGE="$(get_env NPM_IMAGE)"
 		[ -n "$CURRENT_IMAGE" ] || CURRENT_IMAGE="npm-improved:local"
+    if is_host_compose && ! is_integrated_release "$TARGET_VERSION"; then
+      write_status "failed" "Cross-topology rollback requires the saved original Compose configuration." "A legacy image must not be started under the integrated host-network configuration. Automatic rollback during conversion remains supported." "$CURRENT_IMAGE" "$SOURCE_VERSION" "$TARGET_IMAGE" "$TARGET_VERSION" "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+      exit 1
+    fi
 		cp "$ENV_FILE" "$ROLLBACK_SOURCE_ENV"
 		chmod 600 "$ROLLBACK_SOURCE_ENV" 2>/dev/null || true
 
@@ -537,7 +635,7 @@ case "$ACTION" in
 			exit 1
 		fi
 
-		if is_prerelease "$TARGET_VERSION" && has_firewall_service; then
+		if is_prerelease "$TARGET_VERSION" && ! is_integrated_release "$TARGET_VERSION" && has_firewall_service; then
       if ! compose up -d --no-deps --no-build --force-recreate firewall; then
         cp "$ROLLBACK_SOURCE_ENV" "$ENV_FILE"
         compose up -d --no-deps --no-build --force-recreate app >/dev/null 2>&1 || true
