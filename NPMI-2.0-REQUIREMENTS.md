@@ -1354,18 +1354,60 @@ Qualify the familiar single-list functionality, internal require-both/satisfy-ei
 
 ### Q-022A — Multiple Access Lists: grant and deny precedence
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A, with mandatory unordered multi-select/tag-box assignment UI.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED.
+
+#### Question and options presented
+
+- A — Any assigned list can independently grant access; applicable explicit deny takes precedence across lists; implicit/default no-match denial is not a global veto.
+- B — Independent grants; explicit denies affect only their own list and cannot veto another list's independent grant.
+- C — Custom Access List precedence policy.
+
+Advice presented: A provides a simple, order-independent fail-closed rule for cross-list conflicts while permitting the owner's Inside/Outside scenario. Evaluate each list's internal network and authentication conditions independently; do not combine partial conditions across separate lists to manufacture a grant. Exact identification of an applicable explicit deny under the within-list policy, including satisfy-either authentication, remains to be resolved without silently changing approved single-list behavior.
+
+#### Owner's verbatim answer
+
+> Q-022A — My decision: Any list can grant access, explicit deny takes precedence
+> Additional binding requirements: but it shouldn't be an ordered check list, the field realistically should be a multi-select/tag box.
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| PRX-078 | When multiple Access Lists are attached to a host, any individually satisfied list MAY grant access, but an applicable explicit network deny in an assigned list MUST take precedence over grants from other assigned lists. | Assign two lists with overlapping grants and an applicable explicit deny; verify real requests are rejected even when another list independently grants access. |
+| PRX-079 | A default denial or lack of a matching grant within an individual list MUST NOT act as a cross-list veto. If none of the assigned lists grants access, the request MUST be denied. The owner's disjoint Inside/Outside example MUST work without combining or duplicating the lists. | Test clients in either allowed network, a client in neither, and a client subject to a deliberate applicable deny; repeat with IPv4 and IPv6. |
+| PRX-080 | Each list's configured require-both or satisfy-either policy MUST be evaluated independently. Partial IP and credential conditions from different lists MUST NOT be merged to construct an authorization that no individual list grants. Preserve approved single-list semantics; the exact within-list deny identification and authentication conflict handling remain OPEN where material. | Test mixed network/credential policies, invalid credentials, cross-list partial matches and overlapping explicit denies against the subsequently approved internal evaluation semantics. |
+| PRX-081 | Host Access List associations MUST be unordered and deterministic. Changing selection, insertion, display or persistence order MUST NOT change the effective access decision. Do not add a host-level list-priority setting or ordered evaluation workflow. Duplicate assignments MUST NOT create duplicate effective rules or alter authorization. | Submit permutations and duplicates of the same list identifiers via the UI and API; verify equivalent persisted assignments, effective policy and actual request outcomes. |
+| PRX-082 | The Proxy Host Access List assignment field MUST be an accessible multi-select/tag-box control: users can select multiple existing reusable lists, see their current selections as individually removable tags, and add/remove assignments without an ordered checklist, priority numbers or drag-and-drop ordering. | Demonstrate selection of Inside and Outside in a single field, removal of either selected tag, and persistence after successful Save/reopen; inspect the absence of ordering controls. Exercise keyboard selection/removal, accessible names, focus behavior and narrow-screen usability. |
+| PRX-083 | The multi-select MUST clearly identify available and currently assigned lists, prevent accidental duplicate selection, and respect the approved authorization and immediate validated Save and Apply workflow. Editing the field before Save is ordinary unsaved form state, not a persisted draft. Changes MUST NOT silently make an existing protected host public due to a missing/deleted reference or activation failure. | Exercise available selections, duplicate prevention, missing/deleted references, unauthorized modification, cancellation, successful Save and failed activation; verify last known-good access policy and clear feedback. Exact intentional empty-assignment/removal confirmation policy remains OPEN. |
+| PRX-084 | The same effective policy MUST apply across UI and API changes, inherited custom locations, supported network modes and legacy single-list migrations. The multi-select and deny precedence MUST be implemented without an unnecessary ordered policy editor or additional permanent service. | Compare actual authorization decisions after UI/API assignment, location inheritance and migration; exercise source-address spoofing resistance and inspect architecture against GOV-002 and prior approved requirements. |
+
+#### Scope, restrictions and operational implications
+
+- Option A is approved. Option B is not approved. The ordering restriction specifically applies to the set of lists assigned to a host; it does not itself decide how individual network rules within one list are evaluated.
+- The approved multi-select/tag box supersedes any illustrative single-list dropdown or checklist for host assignment. Its selected tags represent membership, not priority. Exact layout, tag styling, search behavior and interaction details remain subject to the approved UI design process.
+- Preserve PRX-069–077, independent list reuse, explicit cross-list deny precedence, and the distinction between explicit deny and default/no-match denial.
+- Exact effective explicit-deny identification under within-list rule ordering and satisfy-either authentication, Basic Authentication challenge/credential storage behavior, intentional removal of all assignments and referenced-list deletion remain OPEN where material. No rule-composition runtime mechanism, NGINX auth subrequest architecture, additional dependency or service is approved.
+- No application code, UI implementation, credentials, live access rules, deployments or runtime tests have been changed.
+
+#### Required verification
+
+Execute real authorization tests for disjoint Inside/Outside grants, no grant, explicit overlapping denies, mixed credential/network policies and permutations of the same assigned lists. Verify that an implicit denial never acts as a global veto, that no partial conditions are merged across lists, and that applicable explicit denies cannot be bypassed by another list. Qualify the multi-select/tag-box workflow including keyboard access, removal, duplicate prevention, Save/reopen and error recovery. Compare UI/API state with actual enforcement, inherited custom locations, supported platform/network behavior and approved legacy migration. Record real evidence, including unresolved internal-policy semantics before implementation.
+
+### Q-023 — Redirection Host functionality
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-When multiple Access Lists are assigned to the same host, how should an explicit network deny in one list interact with a grant in another?
+What should the dedicated Redirection Hosts category support?
 
-- A — Any assigned list may grant access if that list's own network/authentication conditions are satisfied, but an applicable explicit deny rule in any assigned list takes precedence across the assignment. A default/no-match deny is not a global veto. If no list grants access, deny. This prevents an explicit block from being bypassed by another list while permitting the owner's Inside/Outside scenario.
-- B — Any assigned list may grant access if that list's own network/authentication conditions are satisfied; an explicit deny in a different list does not veto that independent grant. A deny affects only its own list. If no list grants access, deny. This treats each list as an independent alternative authorization path but permits a separate list to override a deny.
-- C — Another explicitly specified composition policy.
+- A — Familiar practical redirects: multiple source domain names, HTTP/HTTPS target URL, selectable standard redirect status codes 301, 302, 303, 307 and 308, a preserve-path-and-query option, certificate selection and Force SSL where applicable. Preserve enabled/disabled state and immediate validated Save and Apply. Validate destinations and clearly distinguish permanent versus temporary redirects and method-preserving codes.
+- B — Everything in A plus a native conditional redirect rule editor with path/regex matching, header/query conditions and multiple conditional destinations. This extends beyond familiar hostname redirects and adds precedence, matching and validation complexity.
+- C — Another explicitly specified redirection scope.
 
-Both A and B preserve independent evaluation of each list's internal require-both or satisfy-either setting. Conditions and credentials from different lists must not be combined to fabricate a grant. Neither option treats implicit/default denial in one list as a veto over an independent grant. No attached-list ordering dependency or additional per-host policy mode is proposed. Exact identification of an explicit matching deny under within-list rule ordering, including how it interacts with a list's satisfy-either authentication setting, must remain deterministic and be resolved before implementation. The question is about cross-list precedence; it does not silently change the already approved internal single-list behavior.
+Advice only: A is recommended under GOV-002. Dedicated domain redirects with standard status codes and optional path/query preservation cover common domain moves and URL forwarding without introducing an enterprise rule engine. Advanced conditional routing is not proposed as a native requirement; the already approved scoped Advanced configuration facility is separate and its permitted contexts remain undecided. Exact default status, URL joining and query handling, loop validation, applicable access-list/security controls and migration details remain OPEN. Do not infer approval of extra protocols, arbitrary script execution or an additional service.
 
-Advice only: A is recommended as a simple fail-closed cross-list rule where explicit blocks must remain effective across alternative grants. B may be preferred if lists are intended as completely independent access paths. In either case, keep default/no-match denial separate from a deliberate deny rule so that disjoint Inside and Outside allowlists work as requested. Example: Inside permits 192.168.0.0/24; Outside permits 203.0.113.0/24. A client in either permitted network is granted in the absence of an overriding restriction. If a separate explicit block matches one of those clients, A denies and B may grant through its other list. These addresses are illustrative only. No runtime authorization mechanism, additional list type or dependency is approved by this advice.
-
-Acceptance criteria: pending owner choice. Test disjoint grants, no matching grant, overlapping rules and explicit cross-list denial, credentials, internal require-both/satisfy-either policies, and assignment order independence. Verify actual access decisions and no weakening of inherited security. No implementation is authorized.
+Acceptance criteria: pending owner choice. Verify real HTTP/HTTPS redirect status and Location headers, multiple source names, path/query preservation and non-preservation, method semantics, certificate/Force SSL behavior, invalid destinations, enabled/disabled state and known-good preservation after failed activation. Preserve supported legacy redirect behavior. No implementation is authorized.
 
 Subsequent Q&A answers must be committed and verified on branch 2.0 before proceeding.
