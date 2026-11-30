@@ -30,6 +30,8 @@ type Location struct {
 	Prefix        string
 	Backend       Backend
 	ReplacePrefix *string
+	Scheme        string
+	TLS           *UpstreamTLS
 }
 type Proxy struct {
 	Names     []string
@@ -37,6 +39,7 @@ type Proxy struct {
 	Pool      Pool
 	Locations []Location
 	WebSocket bool
+	Upstream  UpstreamSettings
 }
 type Redirect struct {
 	Names        []string
@@ -202,8 +205,8 @@ func validateRuntime(r Runtime) error {
 }
 
 // Render compiles the complete development HTTP configuration. It accepts no raw directives.
-// Frontend TLS, HTTPS upstream policy, access lists, custom pages, and streams
-// are not implemented by this compiler yet, except for derived HTTP pool exclusion.
+// Frontend TLS, access lists, custom pages, and streams remain incomplete.
+// Upstream policy is compiled at each location; health exclusion remains derived.
 // No UI/API exposes this partial model.
 func Render(r Runtime, c Config, rev string) ([]byte, error) {
 	if e := validateRuntime(r); e != nil {
@@ -247,6 +250,10 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		if e != nil {
 			return nil, e
 		}
+		scheme, directives, e := upstreamDirectives(p.Upstream, p.Pool.Backends, p.WebSocket)
+		if e != nil {
+			return nil, e
+		}
 		paths := map[string]bool{}
 		for _, l := range p.Locations {
 			if !pathOK(l.Prefix) || l.Prefix == "/" || paths[l.Prefix] {
@@ -258,6 +265,9 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 			}
 			if l.Backend.Weight != 0 || l.Backend.Backup || l.Backend.MaxFails != nil || l.Backend.FailTimeoutSeconds != 0 {
 				return nil, fmt.Errorf("custom location requires a single plain backend")
+			}
+			if _, _, e = upstreamDirectives(locationSettings(p.Upstream, l), []Backend{l.Backend}, p.WebSocket); e != nil {
+				return nil, e
 			}
 			if l.ReplacePrefix != nil && !pathOK(*l.ReplacePrefix) {
 				return nil, fmt.Errorf("invalid replacement prefix")
@@ -276,12 +286,6 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		}
 		upstreams.WriteString(" }\n")
 		start(n)
-		servers.WriteString("  proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-Host $host; proxy_set_header Forwarded \"\";\n")
-		if p.WebSocket {
-			servers.WriteString("  proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $npmi_connection;\n")
-		} else {
-			servers.WriteString("  proxy_set_header Upgrade \"\"; proxy_set_header Connection \"\";\n")
-		}
 		allExcluded := true
 		for _, member := range p.Pool.Backends {
 			if !member.healthExcluded {
@@ -292,14 +296,15 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		if allExcluded {
 			servers.WriteString("  location / { return 503; }\n")
 		} else {
-			fmt.Fprintf(&servers, "  location / { proxy_pass http://%s; }\n", id)
+			fmt.Fprintf(&servers, "  location / { %sproxy_pass %s://%s; }\n", directives, scheme, id)
 		}
 		for _, l := range p.Locations {
 			a, _ := address(l.Backend)
 			if l.ReplacePrefix != nil {
 				a += *l.ReplacePrefix
 			}
-			fmt.Fprintf(&servers, "  location ^~ %s { proxy_pass http://%s; }\n", l.Prefix, a)
+			ls, ld, _ := upstreamDirectives(locationSettings(p.Upstream, l), []Backend{l.Backend}, p.WebSocket)
+			fmt.Fprintf(&servers, "  location ^~ %s { %sproxy_pass %s://%s; }\n", l.Prefix, ld, ls, a)
 		}
 		servers.WriteString(" }\n")
 	}

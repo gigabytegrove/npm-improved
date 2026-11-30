@@ -39,6 +39,7 @@ func cloneConfig(c Config) Config {
 	out.Proxies = append([]Proxy(nil), c.Proxies...)
 	for i := range out.Proxies {
 		p := &out.Proxies[i]
+		p.Upstream = cloneUpstream(p.Upstream)
 		p.Names = append([]string(nil), p.Names...)
 		p.Pool.Backends = append([]Backend(nil), p.Pool.Backends...)
 		for j := range p.Pool.Backends {
@@ -51,6 +52,10 @@ func cloneConfig(c Config) Config {
 		p.Locations = append([]Location(nil), p.Locations...)
 		for j := range p.Locations {
 			l := &p.Locations[j]
+			if l.TLS != nil {
+				v := *l.TLS
+				l.TLS = &v
+			}
 			if l.ReplacePrefix != nil {
 				v := *l.ReplacePrefix
 				l.ReplacePrefix = &v
@@ -121,6 +126,9 @@ func NewHealthSession(ctx context.Context, e Engine, operatorRev, effectiveRev s
 			return nil, nil, errors.New("invalid health binding")
 		}
 		p := &s.config.Proxies[b.Proxy]
+		if p.Upstream.Scheme == "https" {
+			return nil, nil, errors.New("HTTPS health policy integration is not yet qualified")
+		}
 		if p.Disabled || b.Backend < 0 || b.Backend >= len(p.Pool.Backends) {
 			return nil, nil, errors.New("invalid or disabled health backend")
 		}
