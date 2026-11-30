@@ -3275,3 +3275,25 @@ Status: APPROVED, mandatory. Any departure, even minor, MUST be presented BEFORE
 
 ## Current implementation authorization
 Requirements phase CLOSED; engineering authorized. No release or production qualification is implied. Historical status labels and original wording are retained as decision history. Track implementation and evidence separately.
+
+
+## GOV-005 — Conditional dependency approval (2026-11-30)
+
+Owner's verbatim decisions:
+> Those dependencies are approved, baring some major cve that introduces a major security issue.
+
+> And that they are universal across operating systems.
+
+Status: APPROVED CONDITIONALLY. The four previously proposed dependencies are authorized for their stated purposes only:
+- github.com/mattn/go-sqlite3 — embedded SQLite.
+- github.com/go-sql-driver/mysql — external MySQL/MariaDB.
+- golang.org/x/crypto/argon2 — Argon2id password hashing.
+- github.com/go-acme/lego — integrated ACME and DNS validation.
+
+DEP-006–015 and Q-049 remain binding: common application source and full core functionality on all approved Docker targets, including linux/amd64, linux/arm64, linux/arm/v7, linux/ppc64le, linux/s390x, Docker Desktop Linux-container mode on Windows/macOS, compatible NAS environments, and approved low-resource reference hardware. No platform or architecture may be silently excluded. A compiler/toolchain specific to a target is not an application fork, but actual build and runtime qualification is mandatory. This approval does not introduce native non-container distributions or waive broader Docker portability requirements. A portability conflict requires owner resolution under GOV-004.
+
+Select pinned maintained versions after checking upstream advisories, the resolved Go dependency graph, bundled SQLite C source/version and build flags, and container/toolchain vulnerabilities. No known high/critical vulnerability at stable release under QA-001; block adoption of versions introducing major security issues. Required transitive dependencies must be inventoried, security-reviewed and checked for portability; this is not blanket approval for unrelated new direct dependencies or features. No unapproved fallback library or architecture restriction. No GitHub Actions for owner builds/tests/releases.
+
+Preliminary advisory review (not a completed dependency audit): Lego CVE-2026-40611/GHSA-qqx8-2xmm-jrv8 is high severity, patched in v4.34.0 on the v4 line; review current maintained major and all subsequent advisories before pinning. MySQL driver upstream releases include security fixes; review exact release and disable unnecessary local-file capabilities. SQLite core CVEs must be checked independently of the Go wrapper, including optional extensions. Go crypto and its resolved dependencies require current vulnerability review. CGO SQLite requires matching C toolchains; end users receive prebuilt images and do not compile source. References: https://github.com/go-acme/lego/security/advisories/GHSA-qqx8-2xmm-jrv8 ; https://github.com/go-sql-driver/mysql/releases ; https://sqlite.org/cves.html ; https://github.com/mattn/go-sqlite3 ; https://pkg.go.dev/golang.org/x/crypto/argon2 ; https://pkg.go.dev/vuln/ .
+
+No exact dependency version, toolchain, transitive graph or native target has been qualified by this approval record. Implementation can proceed with conforming selections; any proposed deviation or necessary dependency substitution requires explicit owner approval beforehand.
