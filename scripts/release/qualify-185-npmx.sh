@@ -121,7 +121,7 @@ D "$S" restart npm-improved >/dev/null
 deadline=$((SECONDS+300)); ready=0
 while (( SECONDS < deadline )); do
   if L "$S" curl -fsS --max-time 5 -H 'Host: traffic.qualification.test' http://127.0.0.1/health | grep -Fxq npmi-upstream-ok &&
-     L "$S" curl -fsS --max-time 5 --cacert /opt/qualification/test.crt -H 'Host: traffic.qualification.test' https://127.0.0.1/health | grep -Fxq npmi-upstream-ok; then ready=1; break; fi
+     L "$S" curl -fsS --max-time 5 --cacert /opt/qualification/test.crt --resolve traffic.qualification.test:443:127.0.0.1 https://traffic.qualification.test/health | grep -Fxq npmi-upstream-ok; then ready=1; break; fi
   sleep 3
 done
 (( ready ))
@@ -133,7 +133,8 @@ PIDENT=$(identity "$P"); SIDENT=$(identity "$S")
 
 # Begin live requests before a genuine configuration change. The old stream
 # can reconnect at the five-minute graceful retirement deadline.
-L "$S" python3 /opt/qualification/traffic.py client 660 > "$WORK/logs/npmx-traffic.log" 2>&1 &
+L "$S" sh -c 'printf "127.0.0.1 traffic.qualification.test\n" >> /etc/hosts'
+L "$S" python3 /opt/qualification/traffic.py client 780 > "$WORK/logs/npmx-traffic.log" 2>&1 &
 WATCH=$!
 sleep 10
 L "$P" sh -c 'printf "\n# NPMX qualification change\n" >> /opt/npm-improved/data/nginx/custom/http.conf'
@@ -156,7 +157,7 @@ workers=0
 for p in Path("/proc").glob("[0-9]*"):
     try:
         cmd=(p/"cmdline").read_bytes().replace(b"\x00",b" ")
-        if b"nginx: worker process" in cmd:
+        if (p/"comm").read_text().strip() == "nginx" and b"nginx: worker process" in cmd:
             workers+=1
             retired+=b"shutting down" in cmd
         for line in (p/"smaps_rollup").read_text().splitlines():

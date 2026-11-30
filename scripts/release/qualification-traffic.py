@@ -64,7 +64,7 @@ with ThreadPoolExecutor(max_workers=4) as pool:
     jobs = [
         pool.submit(poll, "http://127.0.0.1/", "unconfigured.qualification.test", b"Host not configured"),
         pool.submit(poll, "http://127.0.0.1/health", "traffic.qualification.test", b"npmi-upstream-ok"),
-        pool.submit(poll, "https://127.0.0.1/health", "traffic.qualification.test", b"npmi-upstream-ok"),
+        pool.submit(poll, "https://traffic.qualification.test/health", "traffic.qualification.test", b"npmi-upstream-ok"),
         pool.submit(stream),
     ]
     print("PASS: continuous default HTTP, proxied HTTP, verified HTTPS, and stream traffic", [j.result() for j in jobs])
