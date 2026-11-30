@@ -2967,5 +2967,29 @@ Option A is approved; additional browser recovery credentials in B are not. Pres
 
 ### Q&A checkpoint after Q-057
 
-The owner interrupted the transition to the next question to ask how many decisions remain and whether unnecessary requirements are being added. Q-057 is recorded and verified before proceeding. No further question or scope expansion is approved by this checkpoint. The remaining sequence and any proposed consolidation must be distinguished from binding owner decisions; GOV-001 and GOV-002 continue to govern. Routine engineering details should not be presented as additional product features or assumed approvals.
+Date: 2026-11-29
+Status: APPROVED — owner instruction limiting the remaining Q&A.
 
+Owner's verbatim instruction:
+
+> Ok so we're done or there are more questions, you have 10 questions remaining max, get just the essentials
+
+GOV-003 — Remaining Q&A MUST contain no more than ten owner decisions, including consolidated requirements approval. Ask only material product, architecture, scope or release decisions. Consolidate related matters; routine implementation, security safeguards and test fixture details that follow from already approved requirements are engineering responsibilities, not additional owner questions. Do not add optional enterprise features merely to fill the remaining slots. Preserve GOV-001, GOV-002 and every approved requirement; do not silently resolve material contradictions, expand scope, relax gates or begin implementation without consolidated approval. Record unresolved engineering choices and qualification blockers for subsequent design and verification; no approval is inferred for material changes. If fewer than ten decisions suffice, finish earlier.
+
+Remaining sequence (planning organization, not preapproval of answers): Q-058 operational health/logging/audit; Q-059 integrated updater architecture; Q-060 distribution, verification and rollback; Q-061 UI structure; Q-062 full page design review; Q-063 existing installation migration; Q-064 Dynamic DNS; Q-065 notifications/integrations/companion scope; Q-066 final qualification and release gates; Q-067 consolidated requirements approval. Combine or omit redundant decisions if appropriate. No new optional feature is approved by this sequence.
+
+### Q-058 — Operational health, logs and audit
+
+Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+
+Consolidate operational visibility into one decision. Existing independent Go administration, last known-good proxy operation, recovery safeguards, node-local analytics and the approved low-resource budgets remain binding.
+
+- A — Integrated practical health, logs and audit. Provide one operational area with actual component status (NGINX, Go control plane, database, storage, firewall, NPMX, certificate renewal, updater and background tasks where applicable), useful resource measurements, actionable failure details, a lightweight health endpoint with no sensitive data and appropriate access restrictions, bounded searchable operational logs and administrative audit history with actor/action/time/outcome and applicable node attribution. Include relevant configuration activation and recovery status, authorized practical retry/recovery actions for supported operations and sanitized diagnostics export. Keep logs/audit node-local, separate from analytics retention/clearing, configurable and bounded. No unrestricted shell, arbitrary command execution, external monitoring dependency or separate service.
+- B — Essential health and logs only. Preserve all previously approved status, recovery, attribution and required audit evidence; provide basic actual component health and bounded local operational logs without a consolidated searchable audit/diagnostics interface or additional operational dashboard features.
+- C — Another explicitly specified practical operational visibility scope.
+
+Advice only: A is recommended. The goal is to diagnose failures and recover ordinary operations within NPMi instead of requiring routine console troubleshooting. Reuse the approved integrated administration and recovery architecture; do not create a monitoring platform, SIEM, remote shell or additional container. Exact endpoint paths, log retention defaults, diagnostic format, health checks and recovery action implementation are engineering details subject to existing requirements and qualification, not separate product questions. The approved resource and security constraints remain in force.
+
+Acceptance criteria: pending explicit owner choice. Inject representative component, database, configuration activation, firewall, cluster, certificate and update failures in applicable test environments. Verify actual status, accurate attribution and outcomes, useful bounded logs, secret redaction, authorization, supported recovery actions and independent proxy traffic. Demonstrate audit retention/clearing boundaries and no unbounded background work or extra infrastructure. Qualify actual native performance and recovery evidence. No implementation is authorized.
+
+Subsequent answers must be committed and verified on branch 2.0 before proceeding. At most nine further owner questions after Q-058, including consolidated approval.
