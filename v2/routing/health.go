@@ -36,6 +36,7 @@ type HealthSession struct {
 
 func cloneConfig(c Config) Config {
 	out := c
+	out.Streams = cloneStreams(c.Streams)
 	out.Proxies = append([]Proxy(nil), c.Proxies...)
 	for i := range out.Proxies {
 		p := &out.Proxies[i]

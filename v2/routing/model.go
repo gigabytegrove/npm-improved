@@ -34,12 +34,14 @@ type Location struct {
 	TLS           *UpstreamTLS
 }
 type Proxy struct {
-	Names     []string
-	Disabled  bool
-	Pool      Pool
-	Locations []Location
-	WebSocket bool
-	Upstream  UpstreamSettings
+	Names       []string
+	Disabled    bool
+	Pool        Pool
+	Locations   []Location
+	WebSocket   bool
+	Upstream    UpstreamSettings
+	Certificate CertificateRef
+	ForceSSL    bool
 }
 type Redirect struct {
 	Names        []string
@@ -47,6 +49,8 @@ type Redirect struct {
 	Destination  string
 	Code         int
 	PreservePath bool
+	Certificate  CertificateRef
+	ForceSSL     bool
 }
 type Dead struct {
 	Names    []string
@@ -56,11 +60,15 @@ type Config struct {
 	Proxies   []Proxy
 	Redirects []Redirect
 	DeadHosts []Dead
+	Streams   []Stream
 }
 type Runtime struct {
-	Root string
-	Bind netip.Addr
-	Port int
+	Root         string
+	Bind         netip.Addr
+	Port         int
+	HTTPSBind    netip.Addr
+	HTTPSPort    int
+	StreamModule string
 }
 
 var label = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -198,14 +206,20 @@ func destination(d Redirect) (string, error) {
 	return d.Destination, nil
 }
 func validateRuntime(r Runtime) error {
-	if !safePath.MatchString(r.Root) || filepath.Clean(r.Root) != r.Root || len(filepath.Join(r.Root, "revision.sock")) > 100 || !r.Bind.IsValid() || r.Bind.Zone() != "" || r.Bind.IsMulticast() || r.Port < 1 || r.Port > 65535 {
+	if !safePath.MatchString(r.Root) || filepath.Clean(r.Root) != r.Root || len(filepath.Join(r.Root, "revision.sock")) > 100 || !r.Bind.IsValid() || r.Bind.Is4In6() || r.Bind.Zone() != "" || r.Bind.IsMulticast() || r.Port < 1 || r.Port > 65535 {
 		return fmt.Errorf("invalid runtime root or listener")
+	}
+	if r.HTTPSPort != 0 && (!r.HTTPSBind.IsValid() || r.HTTPSBind.Is4In6() || r.HTTPSBind.Zone() != "" || r.HTTPSBind.IsMulticast() || r.HTTPSPort < 1 || r.HTTPSPort > 65535 || (r.HTTPSPort == r.Port && overlaps(r.Bind, r.HTTPSBind))) {
+		return fmt.Errorf("invalid or conflicting HTTPS listener")
+	}
+	if r.StreamModule != "" && (!safePath.MatchString(r.StreamModule) || filepath.Clean(r.StreamModule) != r.StreamModule) {
+		return fmt.Errorf("invalid stream module path")
 	}
 	return nil
 }
 
 // Render compiles the complete development HTTP configuration. It accepts no raw directives.
-// Frontend TLS, access lists, custom pages, and streams remain incomplete.
+// Access lists, custom pages and production certificate lifecycle remain incomplete.
 // Upstream policy is compiled at each location; health exclusion remains derived.
 // No UI/API exposes this partial model.
 func Render(r Runtime, c Config, rev string) ([]byte, error) {
@@ -240,7 +254,41 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		return strings.Join(out, " "), nil
 	}
 	listen := net.JoinHostPort(r.Bind.String(), strconv.Itoa(r.Port))
-	start := func(n string) { fmt.Fprintf(&servers, " server { listen %s; server_name %s;\n", listen, n) }
+	start := func(n string, ref CertificateRef, force, enabled bool) error {
+		if ref == "" {
+			if force {
+				return fmt.Errorf("Force SSL requires a certificate")
+			}
+			if enabled {
+				fmt.Fprintf(&servers, " server { listen %s; server_name %s;\n", listen, n)
+			}
+			return nil
+		}
+		if r.HTTPSPort == 0 {
+			return fmt.Errorf("HTTPS listener required for certificate association")
+		}
+		cert, key, err := certPaths(r, ref, strings.Fields(n))
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return nil
+		}
+		https := net.JoinHostPort(r.HTTPSBind.String(), strconv.Itoa(r.HTTPSPort))
+		if force {
+			suffix := ""
+			if r.HTTPSPort != 443 {
+				suffix = ":" + strconv.Itoa(r.HTTPSPort)
+			}
+			fmt.Fprintf(&servers, " server { listen %s; server_name %s; return 308 https://$host%s$request_uri; }\n", listen, n, suffix)
+		}
+		fmt.Fprintf(&servers, " server { ")
+		if !force {
+			fmt.Fprintf(&servers, "listen %s; ", listen)
+		}
+		fmt.Fprintf(&servers, "listen %s ssl; server_name %s; ssl_certificate %s; ssl_certificate_key %s; ssl_protocols TLSv1.2 TLSv1.3;\n", https, n, cert, key)
+		return nil
+	}
 	for i, p := range c.Proxies {
 		n, e := names(p.Names, !p.Disabled)
 		if e != nil {
@@ -273,6 +321,9 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 				return nil, fmt.Errorf("invalid replacement prefix")
 			}
 		}
+		if e = start(n, p.Certificate, p.ForceSSL, !p.Disabled); e != nil {
+			return nil, e
+		}
 		if p.Disabled {
 			continue
 		}
@@ -285,7 +336,6 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 			fmt.Fprintf(&upstreams, "  server %s;\n", m)
 		}
 		upstreams.WriteString(" }\n")
-		start(n)
 		allExcluded := true
 		for _, member := range p.Pool.Backends {
 			if !member.healthExcluded {
@@ -325,8 +375,10 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 				return nil, fmt.Errorf("redirect loops to source hostname %s", h)
 			}
 		}
+		if e = start(n, d.Certificate, d.ForceSSL, !d.Disabled); e != nil {
+			return nil, e
+		}
 		if !d.Disabled {
-			start(n)
 			fmt.Fprintf(&servers, "  return %d \"%s\";\n }\n", d.Code, target)
 		}
 	}
@@ -335,15 +387,25 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		if e != nil {
 			return nil, e
 		}
+		if e = start(n, "", false, !d.Disabled); e != nil {
+			return nil, e
+		}
 		if !d.Disabled {
-			start(n)
 			servers.WriteString("  return 404;\n }\n")
 		}
 	}
+	stream, err := renderStreams(r, c.Streams)
+	if err != nil {
+		return nil, err
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# npmi-revision %s\nworker_processes 1;\npid %s/nginx.pid;\nerror_log stderr;\nevents { worker_connections 128; }\nhttp {\n access_log off;\n map $http_upgrade $npmi_connection { default upgrade; '' close; }\n server { listen %s default_server; server_name _; return 404; }\n server { listen unix:%s/revision.sock; server_name _; location / { return 200 '%s'; } }\n", rev, r.Root, listen, r.Root, rev)
+	fmt.Fprintf(&b, "# npmi-revision %s\n%sworker_processes 1;\npid %s/nginx.pid;\nerror_log stderr;\nevents { worker_connections 128; }\nhttp {\n access_log off;\n map $http_upgrade $npmi_connection { default upgrade; '' close; }\n server { listen %s default_server; server_name _; return 404; }\n server { listen unix:%s/revision.sock; server_name _; location / { return 200 '%s'; } }\n", rev, streamModule(r, stream), r.Root, listen, r.Root, rev)
+	if r.HTTPSPort != 0 {
+		fmt.Fprintf(&b, " server { listen %s ssl default_server; ssl_reject_handshake on; }\n", net.JoinHostPort(r.HTTPSBind.String(), strconv.Itoa(r.HTTPSPort)))
+	}
 	b.WriteString(upstreams.String())
 	b.WriteString(servers.String())
 	b.WriteString("}\n")
+	b.WriteString(stream)
 	return []byte(b.String()), nil
 }
