@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { applyConfigBatch } from "../lib/nginx-config-batch.js";
 import { reconcileOrphanedHostConfigs } from "../lib/orphan-config-reconciliation.js";
 import internalNginx from "./nginx.js";
 import proxyHostModel from "../models/proxy_host.js";
@@ -10,12 +11,13 @@ const ACME_INCLUDE = "include conf.d/include/letsencrypt-acme-challenge.conf;";
 
 // An image upgrade changes the templates, but does not automatically replace
 // host-specific .conf files persisted in /data. Refresh only hosts whose active
-// config still lacks the cluster-aware ACME location or still uses the\n// legacy Analytics Center deny variables, which can block ACME requests. Each replacement uses the
-// existing Nginx validation, rollback and reload transaction.
+// config still lacks the cluster-aware ACME location or still uses the\n// legacy Analytics Center deny variables, which can block ACME requests. Stage
+// all changes and activate them together; unchanged bytes never cause a reload.
 export const refreshAcmeHostConfigs = async () => {
 	let attempted = 0;
 	let updated = 0;
 	const errors = [];
+	const entries = [];
 	for (const [model, type] of [
 		[proxyHostModel, "proxy_host"],
 		[redirectionHostModel, "redirection_host"],
@@ -41,18 +43,22 @@ export const refreshAcmeHostConfigs = async () => {
 				!current.includes("$npmi_analytics_block_ip") &&
 				!current.includes("$npmi_analytics_block_ua")) continue;
 			attempted++;
-			try {
-				await internalNginx.configure(model, type, host, {
-					operation: "acme-template-upgrade",
-					recordRevision: false,
-				});
-				updated++;
-			} catch (err) {
-				// Failure leaves last-known-good config in place; do not take a
-				// production proxy offline solely to adopt the ACME enhancement.
-				errors.push(`${type}#${host.id}: ${err instanceof Error ? err.message : String(err)}`);
-			}
+			entries.push({
+				livePath: filename,
+				renderCandidate: (candidate) => internalNginx.generateConfig(type, host, candidate),
+			});
 		}
+	}
+	try {
+		if (entries.length) {
+			const result = await applyConfigBatch({
+				entries, validate: internalNginx.test, reload: internalNginx.reload,
+				log: (message) => logger.error(message),
+			});
+			updated = result.changed;
+		}
+	} catch (err) {
+		errors.push(err instanceof Error ? err.message : String(err));
 	}
 	if (attempted) logger.info(`ACME template refresh: updated ${updated}/${attempted} enabled host configs`);
 	for (const message of errors) logger.error(`ACME template refresh failed: ${message}`);

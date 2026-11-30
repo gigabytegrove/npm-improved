@@ -16,12 +16,16 @@ ENV NPM_BUILD_VERSION=$RELEASE_VERSION NPM_BUILD_COMMIT=$BUILD_COMMIT NPM_BUILD_
 COPY --from=updater-builder /out/npm-improved-updater /usr/local/bin/npm-improved-updater
 COPY backend/internal/update-manager.js backend/internal/disaster-recovery.js backend/internal/nginx.js backend/internal/instance-sync.js /app/internal/
 COPY backend/lib/npmx-stability.js backend/lib/default-site-template.js /app/lib/
-COPY backend/templates/default.conf /app/templates/default.conf
+COPY backend/templates/default.conf backend/templates/_certificates.conf backend/templates/proxy_host.conf backend/templates/redirection_host.conf backend/templates/dead_host.conf /app/templates/
+COPY backend/internal/acme-config-refresh.js backend/internal/ip_ranges.js backend/internal/certificate.js /app/internal/
+COPY backend/lib/nginx-config-batch.js /app/lib/
+COPY backend/test/nginx-config-batch.test.js /app/test/
 COPY backend/test/npmx-stability.test.js /app/test/npmx-stability.test.js
 COPY docker/rootfs/etc/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=0755 docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/00-all.sh /etc/s6-overlay/s6-rc.d/prepare/00-all.sh
 COPY --chmod=0755 docker/rootfs/etc/s6-overlay/s6-rc.d/updater/run /etc/s6-overlay/s6-rc.d/updater/run
-RUN node --check /app/internal/update-manager.js && node --check /app/internal/disaster-recovery.js && node --check /app/internal/nginx.js && \
+RUN node --check /app/internal/acme-config-refresh.js && node --check /app/internal/ip_ranges.js && node --check /app/internal/certificate.js && node --test /app/test/nginx-config-batch.test.js && \
+    node --check /app/internal/update-manager.js && node --check /app/internal/disaster-recovery.js && node --check /app/internal/nginx.js && \
     bash -n /etc/s6-overlay/s6-rc.d/prepare/00-all.sh && node --test /app/test/npmx-stability.test.js /app/test/default-site-template.test.js && \
     node -e 'const fs=require("node:fs");const p=require("/app/package.json");p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync("/app/package.json",JSON.stringify(p,null,2)+"\n");'
 LABEL org.opencontainers.image.version="$RELEASE_VERSION" \

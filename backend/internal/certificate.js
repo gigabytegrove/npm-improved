@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { X509Certificate } from "node:crypto";
 import https from "node:https";
 import path from "path";
 import { ZipArchive } from "archiver";
@@ -96,7 +97,10 @@ const internalCertificate = {
 				internalCertificate.getUsageMap(),
 			]);
 
+			const secondary = await internalInstanceSync.isSecondaryReadOnly();
 			for (const certificate of certificates) {
+				// Snapshot secondaries renew only their node-local management certificate.
+				if (secondary && !certificate.meta?.management_node) continue;
 				// In a shared NPMX database, a node only holds its own ACME
 				// management cert files. Never renew another physical node's
 				// hostname certificate through the wrong instance.
@@ -202,7 +206,9 @@ const internalCertificate = {
 			]);
 
 			const now = new Date();
+			const secondary = await internalInstanceSync.isSecondaryReadOnly();
 			for (const certificate of certificates) {
+				if (secondary) continue; // Authoritative lifecycle changes come from the primary.
 				const state = calculateCertificateLifecycle({
 					certificate,
 					usageCount: usageMap.get(certificate.id) || 0,
@@ -275,7 +281,20 @@ const internalCertificate = {
 		if (fresh.provider === "letsencrypt") {
 			const fullchain = `${internalCertificate.getLiveCertPath(fresh.id)}/fullchain.pem`;
 			if (fs.existsSync(fullchain)) {
-				await internalCertificate.revokeLetsEncryptSsl(fresh, true);
+				const leaf = new X509Certificate(fs.readFileSync(fullchain));
+				const expiry = Date.parse(leaf.validTo);
+				if (Number.isFinite(expiry) && expiry <= Date.now()) {
+					// The CA rejects revocation of expired certificates. Use Certbot's
+					// local lineage deletion only after the existing final usage check.
+					await utils.execFile(certbotCommand, [
+						"delete", "--non-interactive", "--config", letsencryptConfig,
+						"--work-dir", certbotWorkDir, "--logs-dir", certbotLogsDir,
+						"--cert-name", `npm-${fresh.id}`,
+					]);
+					fs.rmSync(`/etc/letsencrypt/credentials/credentials-${fresh.id}`, { force: true });
+				} else {
+					await internalCertificate.revokeLetsEncryptSsl(fresh, true);
+				}
 			} else {
 				fs.rmSync(internalCertificate.getLiveCertPath(fresh.id), { recursive: true, force: true });
 				fs.rmSync(`/etc/letsencrypt/archive/npm-${fresh.id}`, { recursive: true, force: true });

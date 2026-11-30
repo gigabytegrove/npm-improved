@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { applyConfigBatch } from "../lib/nginx-config-batch.js";
 import https from "node:https";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,12 +108,7 @@ const internalIpRanges = {
 						return true;
 					});
 
-					return internalIpRanges.generateConfig(clean_ip_ranges).then(() => {
-						if (internalIpRanges.iteration_count) {
-							// Reload nginx
-							return internalNginx.reload();
-						}
-					});
+					return internalIpRanges.generateConfig([...new Set(clean_ip_ranges)].sort());
 				})
 				.then(() => {
 					internalIpRanges.interval_processing = false;
@@ -143,9 +139,20 @@ const internalIpRanges = {
 
 			renderEngine
 				.parseAndRender(template, { ip_ranges: ip_ranges })
-				.then((config_text) => {
-					fs.writeFileSync(filename, config_text, { encoding: "utf8" });
-					resolve(true);
+				.then(async (config_text) => {
+					if (internalIpRanges.iteration_count) {
+						const result = await applyConfigBatch({
+							entries: [{ livePath: filename, renderCandidate: (candidate) => fs.writeFileSync(candidate, config_text, { encoding: "utf8", mode: 0o644 }) }],
+							validate: internalNginx.test, reload: internalNginx.reload,
+							log: (message) => logger.error(message),
+						});
+						resolve(result.changed > 0);
+					} else {
+						// Preserve bootstrap behavior before the first Nginx activation.
+						const current = fs.existsSync(filename) ? fs.readFileSync(filename, "utf8") : null;
+						if (current !== config_text) fs.writeFileSync(filename, config_text, { encoding: "utf8" });
+						resolve(current !== config_text);
+					}
 				})
 				.catch((err) => {
 					logger.warn(`Could not write ${filename}: ${err.message}`);
