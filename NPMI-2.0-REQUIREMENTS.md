@@ -1,6 +1,6 @@
 # NPMi 2.0 — Binding requirements and decision register
 
-Status: OPEN — owner-led Q&A; no implementation authorized by this register alone.
+Status: APPROVED — Q-067 owner authorization; engineering permitted. See final owner approvals and GOV-004 below.
 Baseline reference: release/1.8.3-self-contained at a8746ea4d98a38ab7574ec8e63e58a5da2f0ba72.
 Target branch: 2.0. Existing 1.x code is retained initially as a reference, not a mandate to inherit it.
 
@@ -3239,3 +3239,39 @@ Options:
 - C — Reject modal workflow revision 4, preserving all prior binding requirements.
 
 No option preselected. No claim that the owner has approved the earlier traditional template in full. Q-062 remains decision 5 of the maximum ten after Q-057; design revisions are within this decision. Five substantive decisions maximum after Q-062, including consolidated approval. No application implementation is authorized.
+
+## Final owner approvals — Q-062 through Q-067 (2026-11-30)
+
+This section supersedes the historical OPEN status of the decision register and the earlier rejected or provisional Q-062 design reviews. Q-001–Q-061 and their explicitly approved clarifications remain authoritative. No earlier proposal or example data becomes binding through this closure.
+
+### Q-062 — Final visual review
+Owner's verbatim final answer: “acceptable. Proceed.”
+Status: APPROVED. The reviewed NPMi-2.0-Q062-revision-9.html is the binding visual reference; its geometric NPMi wordmark replaces the earlier arrow logo in LOCK-003. Preserve approved palette, navigation, NPMX presentation and all existing approved functionality. Prior owner corrections are binding: no active-navigation underline; restrained 1.x-style rounding; real hostname tags; simple-first modal management with Advanced toggle; inline certificate creation inherits hostname tags and default ACME email; HTTP-01 by default for ordinary names, DNS-01 for wildcards; renewal and agreement controls not repeated; visible multi-backend/upstream mode; 1.x updater layout with progress, channels, status and maintenance controls. Preserve prior security and operational requirements. Production comparison and browser qualification remain outstanding. Prototype sample data is not approved as runtime defaults. The accepted artifact must be retained verbatim before visual implementation.
+
+### Q-063 — Migration
+Options A fresh only, B manual migration utility, C seamless in-place upgrade. Owner's verbatim answer: “C”.
+Status: APPROVED. MIG-001: migrate supported 1.x installations in-place via existing Settings → Update, preserving hosts, upstreams, redirects, 404 hosts, streams, certificates/keys/renewal/DNS credentials, users/permissions/authentication, access lists, firewall policies, NPMX identity/peer/sync state, database configuration, custom pages and settings. Preserve container names, ports, volumes and deployment paths. Validate before activation, automatically restore working 1.x on migration or health failure. Support clean installation and AMD64/ARM64 migration qualification; this does not narrow the previously approved five-architecture scope. No mandatory extra permanent container or manual migration commands for supported ordinary upgrades. Evidence: legacy fixture inventory and before/after equality, live routing and rollback failure injection, existing and fresh installation tests.
+
+### Q-064 — DDNS
+Options A external only, B basic integrated common providers, C advanced independent multi-provider profiles. Owner's verbatim answer: “B to start C for the future.”
+Status: APPROVED B, C DEFERRED. DNS-001: basic integrated DDNS, disabled by default, common providers, protected credentials, configurable interval, manual update and truthful status. Advanced multi-profile management is future scope and must not delay 2.0. Do not infer the full option C provider list or additional features as mandatory for B. Evidence: supported provider tests, credential security, change detection, status and disabled-default tests.
+
+### Q-065 — Notifications
+Options A in-app only, B in-app plus optional outbound integrations, C comprehensive rules/routing/escalation. Owner's verbatim answer: “B, make sure monita is one of them.”
+Status: APPROVED. NTF-001: integrated notification center plus optional SMTP, webhooks, Discord, Telegram, ntfy and first-class Monita (URL, authentication, channel selection, test). Selectable events: certificate failure, backend unavailable/recovered, software update availability/failure/rollback, NPMX failure, DDNS failure, critical health; duplicate suppression, rate limits, test notification, disabled external destinations by default. No mandatory additional container or companion. Evidence: provider contract and actual delivery tests, event selection, failure and rate-limit tests, disabled-default tests.
+
+### Q-066 — Qualification
+Options A standard functional, B automated/security, C comprehensive plus real deployment and migration. Owner's verbatim answer: “c”.
+Status: APPROVED. QA-001: unit, integration and browser tests; native platform and architecture qualification (including AMD64, ARM64 and Raspberry Pi Zero 2 W; prior five-architecture requirements remain intact); fresh/migration, SQLite/MySQL/MariaDB, NPMX, upstream, certificate/wildcard, firewall, authorization, updates/reinstall/rollback/interruption, backup/restore, resource and accessibility tests. Scan dependencies and vulnerabilities; no known high or critical vulnerabilities at stable release, no incomplete features represented as functional, no Actions. Actual evidence required; no release until all binding qualification obligations satisfied.
+
+### Q-067 — Consolidated approval
+Options A accept/freeze/authorize engineering, B corrections. Owner's verbatim answer: “A”.
+Status: APPROVED. Requirements frozen and implementation authorized on 2.0. Individual approved decisions take precedence over the high-level summary. No 1.x release, deployment or branch change is authorized.
+
+### GOV-004 — Strict pre-implementation deviation approval
+Owner's verbatim instruction: “I mean while developing, any departure at all must be flagged by you, to me, and presented to me in large can't miss text explicitly requiring my direct confirmation before deviating from it.”
+Owner's subsequent confirmation: “Yes, with that said, lets begin development on 2.0”
+Status: APPROVED, mandatory. Any departure, even minor, MUST be presented BEFORE implementation in a prominent “SPECIFICATION DEVIATION — YOUR APPROVAL REQUIRED” notice with requirement, proposed change, reason, impacts and alternatives. Affected work MUST remain blocked until explicit owner authorization. Silence, general continuation and technical convenience are not approval. Unaffected conforming work may continue. No retroactive disclosure in place of approval. Unresolved material implementation details remain subject to existing governance; no dependency is authorized merely by convenience.
+
+## Current implementation authorization
+Requirements phase CLOSED; engineering authorized. No release or production qualification is implied. Historical status labels and original wording are retained as decision history. Track implementation and evidence separately.
