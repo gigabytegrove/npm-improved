@@ -7,7 +7,9 @@ SOURCE="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(realpath -e "${1:?work directory}")"
 BASE="$(realpath -e "${2:?qualified 1.8.3 build}")"
 IMAGE=ghcr.io/gigabytegrove/npm-improved
-OLD="$IMAGE:v1.8.4"
+OLD_VERSION="${NPMI_QUALIFY_OLD_VERSION:-1.8.4}"
+case "$OLD_VERSION" in 1.8.2|1.8.4) ;; *) exit 2;; esac
+OLD="$IMAGE:v$OLD_VERSION"
 NEW="$IMAGE:v1.8.5"
 LAB=""
 TEST_IMAGE="npmi-185-qualification:${BASHPID}"
@@ -18,7 +20,7 @@ cleanup() {
   if [[ -n "$LAB" ]]; then
     if (( rc != 0 )); then
       docker exec "$LAB" docker ps -a </dev/null
-      docker exec "$LAB" sh -c 'for d in /opt/npm-improved /opt/npmi-legacy-test; do if [ -f "$d/data/update-status.json" ]; then cat "$d/data/update-status.json"; fi; done' </dev/null
+      docker exec "$LAB" sh -c 'for d in /opt/npm-improved /opt/npm-improved-migration/app; do if [ -f "$d/data/update-status.json" ]; then cat "$d/data/update-status.json"; fi; done' </dev/null
     fi
     docker rm -fv "$LAB" >/dev/null
   fi
@@ -32,7 +34,7 @@ L() { docker exec "$LAB" "$@" </dev/null; }
 DI() { docker exec -i "$LAB" docker "$@"; }
 DIND=docker:29-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
 mkdir -p "$WORK/lab" "$WORK/legacy"
-printf 'FROM %s\nRUN apk add --no-cache python3 tar bash coreutils curl\n' "$DIND" > "$WORK/lab/Dockerfile"
+printf 'FROM %s\nRUN apk add --no-cache python3 tar bash coreutils curl openssl\n' "$DIND" > "$WORK/lab/Dockerfile"
 docker build --pull=false -t "$TEST_IMAGE" "$WORK/lab"
 LAB=$(docker run -d --name "npmi-185-runtime-${BASHPID}" --privileged --network none -e DOCKER_TLS_CERTDIR= "$TEST_IMAGE" dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 --iptables=false --ip6tables=false)
 ready=0
@@ -41,22 +43,37 @@ for ((i=0;i<90;i++)); do if D info >/dev/null 2>&1; then ready=1; break; fi; sle
 [[ $(D info -f '{{.Driver}}') == overlay2 ]]
 [[ $(readlink /proc/self/ns/net) != $(L readlink /proc/self/ns/net) ]]
 [[ $(docker inspect -f '{{.HostConfig.NetworkMode}}' "$LAB") == none ]]
-OLD_ARCHIVE="$WORK/legacy/npm-improved-v1.8.4-linux-amd64.tar.gz"
+case "$OLD_VERSION" in
+  1.8.4)
+    OLD_HASH=32c50271d94dfcb2dc1bae8aeaf4f577dd4e10cbb613f89470a199dfdc834637
+    PACKAGE_HASH=63a814319761ae4d39298436011ca16d66fd74c94d6226c73b72664348af53ae
+    ;;
+  1.8.2)
+    OLD_HASH=6fca7692e3e392c28072d1f3c5799e2642fb16b42c921fed5e57644642c8143a
+    PACKAGE_HASH=8b62cff292ce4a64933d6bbd788fe3b53de1bdf341f29790c95a6c92a39c088b
+    ;;
+esac
+OLD_ASSETS="$WORK/legacy/v$OLD_VERSION"
+mkdir -p "$OLD_ASSETS"
+OLD_ARCHIVE="$OLD_ASSETS/npm-improved-v$OLD_VERSION-linux-amd64.tar.gz"
+OLD_PACKAGE="$OLD_ASSETS/npm-improved-v$OLD_VERSION-host-updater.tar.gz"
 if [[ ! -s "$OLD_ARCHIVE" ]]; then
-  OLD_ARCHIVE="$WORK/legacy/npm-improved-v1.8.4-linux-amd64.tar.gz"
-  curl -fsSL --retry 3 "https://github.com/gigabytegrove/npm-improved/releases/download/v1.8.4/$(basename "$OLD_ARCHIVE")" -o "$OLD_ARCHIVE"
+  curl -fsSL --retry 3 "https://github.com/gigabytegrove/npm-improved/releases/download/v$OLD_VERSION/$(basename "$OLD_ARCHIVE")" -o "$OLD_ARCHIVE.tmp"
+  mv "$OLD_ARCHIVE.tmp" "$OLD_ARCHIVE"
 fi
-printf '%s  %s\n' 32c50271d94dfcb2dc1bae8aeaf4f577dd4e10cbb613f89470a199dfdc834637 "$OLD_ARCHIVE" | sha256sum -c -
+printf '%s  %s\n' "$OLD_HASH" "$OLD_ARCHIVE" | sha256sum -c -
 DI load < "$OLD_ARCHIVE"
 DI load < "$WORK/dist/npm-improved-v1.8.5-linux-amd64.tar.gz"
-if [[ ! -s "$WORK/legacy/host-updater.tar.gz" ]]; then
-  curl -fsSL --retry 3 https://github.com/gigabytegrove/npm-improved/releases/download/v1.8.4/npm-improved-v1.8.4-host-updater.tar.gz -o "$WORK/legacy/host-updater.tar.gz"
+if [[ ! -s "$OLD_PACKAGE" ]]; then
+  curl -fsSL --retry 3 "https://github.com/gigabytegrove/npm-improved/releases/download/v$OLD_VERSION/$(basename "$OLD_PACKAGE")" -o "$OLD_PACKAGE.tmp"
+  mv "$OLD_PACKAGE.tmp" "$OLD_PACKAGE"
 fi
-printf '%s  %s\n' 63a814319761ae4d39298436011ca16d66fd74c94d6226c73b72664348af53ae "$WORK/legacy/host-updater.tar.gz" | sha256sum -c -
-tar -xzf "$WORK/legacy/host-updater.tar.gz" -C "$WORK/legacy"
+printf '%s  %s\n' "$PACKAGE_HASH" "$OLD_PACKAGE" | sha256sum -c -
+tar -xzf "$OLD_PACKAGE" -C "$WORK/legacy"
 git -C "$SOURCE" show cc20b759940a9a4c70b1e2bcb548e81bba0f9e43:deploy/compose.yaml > "$WORK/legacy/compose.yaml"
 L mkdir -p /opt/qualification/bin /opt/qualification/assets /etc/systemd/system /run/systemd/system
-docker cp "$WORK/legacy/." "$LAB:/opt/qualification/"
+for FILE in .version compose.firewall.yaml compose.yaml; do docker cp "$WORK/legacy/$FILE" "$LAB:/opt/qualification/$FILE"; done
+docker cp "$WORK/legacy/scripts" "$LAB:/opt/qualification/scripts"
 docker cp "$WORK/dist/npm-improved-v1.8.5-host-updater.tar.gz" "$LAB:/opt/qualification/assets/"
 docker cp "$WORK/dist/npm-improved-v1.8.5-SHA256SUMS.txt" "$LAB:/opt/qualification/assets/"
 REAL_DOCKER=$(L sh -c 'command -v docker')
@@ -73,11 +90,14 @@ wait_health() {
   while (( SECONDS < until )); do if D exec "$cid" /usr/bin/check-health >/dev/null 2>&1; then return; fi; sleep 2; done
   D logs --tail 100 "$cid"; return 1
 }
-for ROOT in /opt/npm-improved /opt/npm-improved-migration/app; do
-  echo "=== Unmodified v1.8.4 native updater: $ROOT ==="
+ROOTS=(/opt/npm-improved)
+if [[ "$OLD_VERSION" == 1.8.4 ]]; then ROOTS+=(/opt/npm-improved-migration/app); fi
+for ROOT in "${ROOTS[@]}"; do
+  echo "=== Unmodified v$OLD_VERSION native updater: $ROOT ==="
   L mkdir -p "$ROOT/data" "$ROOT/letsencrypt"
   L cp /opt/qualification/compose.yaml "$ROOT/compose.yaml"
   if [[ "$ROOT" == /opt/npm-improved-migration/app ]]; then
+    L sed -i '/^    volumes:$/a\      - /var/run/docker.sock:/var/run/docker.sock' "$ROOT/compose.yaml"
     L sed -i "s/^name: npm-improved$/name: npm-improved-migration/" "$ROOT/compose.yaml"
   else
     L sed -i "/^  app:$/a\    container_name: npm-improved" "$ROOT/compose.yaml"
@@ -155,6 +175,10 @@ JS
   D compose "${C[@]}" down
   L rm -rf "$ROOT"
 done
+if [[ "$OLD_VERSION" == 1.8.2 ]]; then
+  echo "PASS: Historical 1.8.2 native updater accepted v1.8.5"
+  exit 0
+fi
 echo "=== Embedded compatibility deployment ==="
 ROOT=/opt/npm-improved
 L mkdir -p "$ROOT/data" "$ROOT/letsencrypt"
