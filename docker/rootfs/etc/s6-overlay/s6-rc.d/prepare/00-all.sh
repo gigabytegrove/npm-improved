@@ -26,6 +26,7 @@ fi
 # begins serving traffic. Preserve all other directives and file ownership.
 python3 - <<'PY'
 import os
+import re
 from pathlib import Path
 import stat
 import tempfile
@@ -49,6 +50,21 @@ directory = Path("/data/nginx/default_www")
 if directory.is_dir() and not directory.is_symlink():
     os.chown(directory, int(os.environ["PUID"]), int(os.environ["PGID"]))
     directory.chmod(0o755)
+# Honor explicitly configured operator overrides in the main include
+# files, rather than creating a duplicate directive at startup.
+config = Path("/etc/nginx/nginx.conf")
+custom = Path("/data/nginx/custom")
+text = config.read_text()
+for directive, includes in (
+    ("worker_shutdown_timeout", ("root_top.conf", "root.conf")),
+    ("proxy_headers_hash_max_size", ("http_top.conf", "http.conf")),
+    ("proxy_headers_hash_bucket_size", ("http_top.conf", "http.conf")),
+):
+    pattern = r"(?m)^\s*" + directive + r"\s+[^;]+;[^\n]*\n?"
+    if any((custom / name).is_file() and re.search(pattern, (custom / name).read_text()) for name in includes):
+        text = re.sub(pattern, "", text, count=1)
+if text != config.read_text():
+    config.write_text(text)
 for file in (Path("/var/www/html/index.html"), Path("/data/nginx/default_www/index.html")):
     if file.is_file() and not file.is_symlink():
         file.chmod(0o644)

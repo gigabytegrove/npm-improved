@@ -114,7 +114,9 @@ done
 TAG=v1.8.5
 PREFIX="npm-improved-$TAG"
 echo "=== Verifying exact legacy updater bundle contract ==="
-tar -C "$SOURCE" -czf "$DIST/$PREFIX-host-updater.tar.gz.tmp" scripts/install-host-updater scripts/host-update-dispatch.py scripts/host-update-maintenance.py scripts/update-handoff.sh .version compose.firewall.yaml
+tar --sort=name --mtime="@$(git -C "$SOURCE" show -s --format=%ct "$PIN")" --owner=0 --group=0 --numeric-owner \
+  -C "$SOURCE" -cf - scripts/install-host-updater scripts/host-update-dispatch.py scripts/host-update-maintenance.py scripts/update-handoff.sh .version compose.firewall.yaml |
+  gzip -n > "$DIST/$PREFIX-host-updater.tar.gz.tmp"
 mv "$DIST/$PREFIX-host-updater.tar.gz.tmp" "$DIST/$PREFIX-host-updater.tar.gz"
 (cd "$DIST"; sha256sum "$PREFIX-linux-amd64.tar.gz" "$PREFIX-linux-arm64.tar.gz" "$PREFIX-host-updater.tar.gz" > "$PREFIX-SHA256SUMS.txt"; sha256sum -c "$PREFIX-SHA256SUMS.txt")
 (cd "$DIST"; sha256sum npm-improved-v1.8.5-rc.1-linux-amd64.tar.gz npm-improved-v1.8.5-rc.1-linux-arm64.tar.gz > npm-improved-v1.8.5-rc.1-SHA256SUMS.txt; sha256sum -c npm-improved-v1.8.5-rc.1-SHA256SUMS.txt)
@@ -125,6 +127,12 @@ root=pathlib.Path(sys.argv[2]);prefix="npm-improved-v1.8.5"
 with tempfile.TemporaryDirectory() as tmp: m.verify_and_extract("1.8.5",(root/(prefix+"-SHA256SUMS.txt")).read_bytes(),(root/(prefix+"-host-updater.tar.gz")).read_bytes(),pathlib.Path(tmp))
 print("PASS: exact legacy maintenance bundle contract")
 PY
+RECEIPT="$WORK/qualification-receipt.txt"
+EXPECTED_RECEIPT=$(printf '%s\n' "$PIN" "$(sha256sum "$DIST/npm-improved-v1.8.5-SHA256SUMS.txt" "$DIST/npm-improved-v1.8.5-rc.1-SHA256SUMS.txt")")
+if [[ -f "$RECEIPT" && $(cat "$RECEIPT") == "$EXPECTED_RECEIPT" ]]; then
+  echo "Reusing successful qualification of these exact source and artifact checksums."
+else
+rm -f "$RECEIPT"
 echo "=== Both architecture execution and full backend tests ==="
 source "$SOURCE/scripts/release/qualify-183-image.sh"
 export NPMI_RUNTIME_SOURCE="$SOURCE"
@@ -161,6 +169,9 @@ bash "$SOURCE/scripts/release/qualify-185-embedded.sh" "$WORK" "$BASE" </dev/nul
 bash "$SOURCE/scripts/release/qualify-185-runtime.sh" "$WORK" </dev/null
 bash "$SOURCE/scripts/release/qualify-185-npmx.sh" "$WORK" </dev/null
 echo "ALL AUTOMATED V1.8.5 QUALIFICATION GATES PASSED"
+printf '%s\n' "$EXPECTED_RECEIPT" > "$RECEIPT.tmp"
+mv "$RECEIPT.tmp" "$RECEIPT"
+fi
 # Keep both tags unpublished if the operator requested build/qualification only.
 if [[ "${NPMI_PUBLISH:-0}" != 1 ]]; then
   echo "Qualified artifacts retained in $DIST; no registry or release publication requested."
