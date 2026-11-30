@@ -1,0 +1,39 @@
+# Candidate overlay on the exact, qualified v1.8.5 runtime.
+ARG BASE_IMAGE
+FROM --platform=$BUILDPLATFORM node:24.22.1-bookworm AS frontend-builder
+RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=development NODE_OPTIONS=--openssl-legacy-provider
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/yarn.lock ./
+RUN test "$(node -v)" = v24.22.1 && test "$(yarn --version)" = 1.22.22 && yarn install --frozen-lockfile --non-interactive --network-timeout 180000
+COPY frontend/ ./
+ARG BUILD_VERSION=1.8.6-rc.1
+RUN node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
+RUN yarn locale-compile && yarn vitest run && yarn build
+
+FROM ${BASE_IMAGE}
+RUN test "$NPM_BUILD_VERSION" = 1.8.5 && test "$NPM_BUILD_COMMIT" = 7776977285c8cbc405a433422bfcd089e96d3e1b
+ARG BUILD_VERSION=1.8.6-rc.1
+ARG BUILD_COMMIT
+ARG BUILD_DATE
+ARG TARGETARCH
+ENV NPM_BUILD_VERSION=$BUILD_VERSION NPM_BUILD_COMMIT=$BUILD_COMMIT NPM_BUILD_DATE=$BUILD_DATE
+COPY backend/internal/setting.js backend/internal/disaster-recovery.js backend/internal/acme-config-refresh.js /app/internal/
+COPY backend/lib/protection.js backend/lib/nginx-config-batch.js /app/lib/
+COPY backend/templates/_protection.conf /app/templates/
+COPY backend/schema/paths/settings/settingID/put.json /app/schema/paths/settings/settingID/put.json
+COPY --chmod=0755 docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/25-protection.sh /etc/s6-overlay/s6-rc.d/prepare/25-protection.sh
+COPY backend/test/protection.test.js /app/test/
+COPY scripts/release/qualify-http-protection.py /app/test/qualify-http-protection.py
+RUN rm -rf /app/frontend && mkdir /app/frontend
+COPY --from=frontend-builder /build/frontend/dist/ /app/frontend/
+WORKDIR /app
+RUN node --check internal/setting.js && node --check internal/disaster-recovery.js && node --check internal/acme-config-refresh.js && \
+    bash -n /etc/s6-overlay/s6-rc.d/prepare/25-protection.sh && \
+    node --test test/protection.test.js test/nginx-config-batch.test.js && \
+    if [ "$TARGETARCH" = amd64 ]; then python3 /app/test/qualify-http-protection.py; fi && \
+    node -e 'const fs=require("node:fs");const p=require("./package.json");p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n");'
+LABEL org.opencontainers.image.version="$BUILD_VERSION" \
+      org.opencontainers.image.revision="$BUILD_COMMIT" \
+      org.opencontainers.image.created="$BUILD_DATE" \
+      io.gigabytegrove.npmi.qualification="http-protection-candidate"
