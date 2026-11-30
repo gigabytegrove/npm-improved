@@ -406,7 +406,7 @@ const snapshotLiveFilesystem = () => {
 	return rollbackRoot;
 };
 
-const restoreLiveFilesystemSnapshot = (rollbackRoot) => {
+const restoreLiveFilesystemSnapshot = (rollbackRoot, atomic = false) => {
 	const targets = {
 		nginx: "/data/nginx",
 		access: NPMX_ACCESS_ROOT,
@@ -422,6 +422,12 @@ const restoreLiveFilesystemSnapshot = (rollbackRoot) => {
 		const sourceIsDirectory = sourceExists && fs.lstatSync(source).isDirectory();
 
 		if (sourceIsDirectory) {
+			if (atomic) {
+				const entries = [];
+				captureEntry(source, source, entries, { bytes: 0 });
+				reconcileClusterEntries(target, entries);
+				continue;
+			}
 			clearDirectoryContents(target);
 			for (const entry of fs.readdirSync(source)) {
 				fs.cpSync(path.join(source, entry), path.join(target, entry), {
@@ -606,9 +612,10 @@ const applyClusterPayload = async (bundle) => {
 	restoreInProgress = true;
 	let previousDatabase, rollbackRoot;
 	let databaseChanged = false;
+	let retainRecovery = false;
 	try {
 		previousDatabase = await captureClusterDatabase();
-		databaseChanged = !isDeepStrictEqual(previousDatabase, bundle.database);
+		databaseChanged = !isDeepStrictEqual(JSON.parse(JSON.stringify(previousDatabase)), bundle.database);
 		const previousFiles = captureFilesystem("cluster");
 		const assetsChanged = !equalClusterRoots(previousFiles.roots, bundle.filesystem.roots);
 		const digest = managedConfigDigest("/data/nginx", [...managedDirs, "protection"]);
@@ -638,16 +645,18 @@ const applyClusterPayload = async (bundle) => {
 		if (rollbackRoot) {
 			try {
 				if (databaseChanged) await replaceDatabase(previousDatabase, "cluster");
-				restoreLiveFilesystemSnapshot(rollbackRoot);
+				restoreLiveFilesystemSnapshot(rollbackRoot, true);
 				await internalNginx.reload();
 			} catch (rollbackErr) {
 				err.rollbackError = rollbackErr;
+				retainRecovery = true;
+				err.message += "; rollback failed, recovery files retained at " + rollbackRoot;
 			}
 		}
 		throw err;
 	} finally {
 		restoreInProgress = false;
-		if (rollbackRoot) removePath(rollbackRoot);
+		if (rollbackRoot && !retainRecovery) removePath(rollbackRoot);
 	}
 };
 

@@ -3,7 +3,7 @@ name: npm-improved
 services:
   app:
     container_name: npm-improved
-    image: ${NPM_IMAGE:-ghcr.io/gigabytegrove/npm-improved:v1.8.4}
+    image: ${NPM_IMAGE:-ghcr.io/gigabytegrove/npm-improved:v1.8.5}
     restart: unless-stopped
     network_mode: host
     cap_add:

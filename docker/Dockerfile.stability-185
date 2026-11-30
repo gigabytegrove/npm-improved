@@ -1,0 +1,29 @@
+# One bounded compatibility overlay of the qualified v1.8.3 OCI archives.
+# No NGINX, Node, firewall, frontend or dependency recompilation.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS updater-builder
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY docker/updater/*.go ./
+RUN GO111MODULE=off CGO_ENABLED=0 go test -v . && \
+    GO111MODULE=off CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/npm-improved-updater .
+FROM npmi_qualified
+ARG BUILD_COMMIT
+ARG BUILD_DATE
+ENV NPM_BUILD_VERSION=1.8.5 NPM_BUILD_COMMIT=$BUILD_COMMIT NPM_BUILD_DATE=$BUILD_DATE
+COPY --from=updater-builder /out/npm-improved-updater /usr/local/bin/npm-improved-updater
+COPY backend/internal/update-manager.js backend/internal/disaster-recovery.js backend/internal/nginx.js /app/internal/
+COPY backend/lib/npmx-stability.js backend/lib/default-site-template.js /app/lib/
+COPY backend/templates/default.conf /app/templates/default.conf
+COPY backend/test/npmx-stability.test.js /app/test/npmx-stability.test.js
+COPY docker/rootfs/etc/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=0755 docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/00-all.sh /etc/s6-overlay/s6-rc.d/prepare/00-all.sh
+COPY --chmod=0755 docker/rootfs/etc/s6-overlay/s6-rc.d/updater/run /etc/s6-overlay/s6-rc.d/updater/run
+RUN node --check /app/internal/update-manager.js && node --check /app/internal/disaster-recovery.js && node --check /app/internal/nginx.js && \
+    bash -n /etc/s6-overlay/s6-rc.d/prepare/00-all.sh && node --test /app/test/npmx-stability.test.js /app/test/default-site-template.test.js && \
+    node -e 'const fs=require("node:fs");const p=require("/app/package.json");p.version="1.8.5";fs.writeFileSync("/app/package.json",JSON.stringify(p,null,2)+"\n");'
+LABEL org.opencontainers.image.version="1.8.5" \
+      org.opencontainers.image.revision="$BUILD_COMMIT" \
+      org.opencontainers.image.created="$BUILD_DATE" \
+      io.gigabytegrove.npmi.deployment="single-container-host" \
+      io.gigabytegrove.npmi.updater-compatibility="dual"
