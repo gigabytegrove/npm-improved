@@ -417,6 +417,8 @@ const restoreLiveFilesystemSnapshot = (rollbackRoot, atomic = false) => {
 		cluster_secret: "/data/cluster-secret",
 	};
 	for (const [name, target] of Object.entries(targets)) {
+		// Cluster synchronization never replaces node-local credentials.
+		if (atomic && ["keys", "recovery_access", "cluster_secret"].includes(name)) continue;
 		const source = path.join(rollbackRoot, name);
 		const sourceExists = fs.existsSync(source);
 		const sourceIsDirectory = sourceExists && fs.lstatSync(source).isDirectory();
