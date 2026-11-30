@@ -1,13 +1,15 @@
 import net from "node:net";
+import fs from "node:fs";
+import path from "node:path";
 
 export const PROTECTION_PROFILES = Object.freeze(["off", "standard", "aggressive"]);
 export const HOST_PROTECTION_PROFILES = Object.freeze(["inherit", ...PROTECTION_PROFILES]);
 
 const PROFILE_CONFIG = Object.freeze({
 	standard: {
-		rate: "30r/s",
-		burst: 60,
-		connections: 40,
+		rate: "250r/s",
+		burst: 750,
+		connections: 128,
 		clientHeaderTimeout: "15s",
 		clientBodyTimeout: "30s",
 		sendTimeout: "30s",
@@ -20,6 +22,29 @@ const PROFILE_CONFIG = Object.freeze({
 		clientBodyTimeout: "15s",
 		sendTimeout: "20s",
 	},
+});
+
+export const STANDARD_LIMITS = Object.freeze({
+	standard_requests_per_second: Object.freeze({ default: 250, min: 1, max: 2000 }),
+	standard_burst: Object.freeze({ default: 750, min: 1, max: 5000 }),
+	standard_connections: Object.freeze({ default: 128, min: 1, max: 1024 }),
+});
+
+const normalizeStandardLimits = (meta) => Object.fromEntries(
+	Object.entries(STANDARD_LIMITS).map(([key, bounds]) => {
+		const value = meta?.[key] === undefined ? bounds.default : meta[key];
+		if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
+			throw new Error(`${key} must be an integer between ${bounds.min} and ${bounds.max}`);
+		}
+		return [key, value];
+	}),
+);
+
+const standardConfig = (meta) => ({
+	...PROFILE_CONFIG.standard,
+	rate: `${meta.standard_requests_per_second}r/s`,
+	burst: meta.standard_burst,
+	connections: meta.standard_connections,
 });
 
 const parseNetwork = (value) => {
@@ -77,6 +102,7 @@ export const normalizeProtectionSetting = (data) => {
 		value: data.value,
 		meta: {
 			trusted_networks: normalized,
+			...normalizeStandardLimits(data.meta),
 		},
 	};
 };
@@ -97,12 +123,12 @@ export const normalizeHostProtectionProfile = (value) => {
 	}
 };
 
-const renderGlobalDirectives = (profile) => {
+const renderProfileDirectives = (profile, standard) => {
 	if (profile === "off") {
 		return "# Global HTTP protection is disabled. Hosts may still opt into a protection profile.";
 	}
 
-	const cfg = PROFILE_CONFIG[profile];
+	const cfg = profile === "standard" ? standard : PROFILE_CONFIG[profile];
 	return [
 		`# Global ${profile} protection policy`,
 		`limit_req zone=npm_protection_${profile} burst=${cfg.burst} nodelay;`,
@@ -120,6 +146,7 @@ const renderGlobalDirectives = (profile) => {
 
 export const renderProtectionPolicy = (setting) => {
 	const normalized = normalizeProtectionSetting(setting);
+	const standard = standardConfig(normalized.meta);
 	const trusted = [
 		"127.0.0.1/32",
 		"::1/128",
@@ -148,16 +175,35 @@ export const renderProtectionPolicy = (setting) => {
 		"    default \"\";",
 		"}",
 		"",
-		`limit_req_zone $npm_protection_key zone=npm_protection_standard:20m rate=${PROFILE_CONFIG.standard.rate};`,
+		`limit_req_zone $npm_protection_key zone=npm_protection_standard:20m rate=${standard.rate};`,
 		`limit_req_zone $npm_protection_key zone=npm_protection_aggressive:20m rate=${PROFILE_CONFIG.aggressive.rate};`,
 		"limit_conn_zone $npm_protection_key zone=npm_protection_conn:20m;",
 		"",
 		"limit_req_zone $npm_protection_off_key zone=npm_protection_off:1m rate=1r/s;",
 		"limit_conn_zone $npm_protection_off_key zone=npm_protection_off_conn:1m;",
 		"",
-		renderGlobalDirectives(normalized.value),
+		renderProfileDirectives(normalized.value, standard),
 		"",
 	].join("\n");
 };
 
 export const getProtectionProfileConfig = (profile) => PROFILE_CONFIG[profile] || null;
+
+/** All generated files share one normalized setting and one activation transaction. */
+export const renderProtectionFiles = (setting) => {
+	const normalized = normalizeProtectionSetting(setting);
+	const standard = standardConfig(normalized.meta);
+	return {
+		"policy.conf": renderProtectionPolicy(normalized),
+		"standard.conf": renderProfileDirectives("standard", standard) + "\n",
+		"aggressive.conf": renderProfileDirectives("aggressive", standard) + "\n",
+	};
+};
+
+export const protectionConfigEntries = (setting, directory = "/data/nginx/protection") =>
+	Object.entries(renderProtectionFiles(setting)).map(([name, content]) => ({
+		livePath: path.join(directory, name),
+		renderCandidate: async (candidate) => {
+			fs.writeFileSync(candidate, content, { encoding: "utf8", mode: 0o640 });
+		},
+	}));

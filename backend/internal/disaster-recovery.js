@@ -9,7 +9,7 @@ import db from "../db.js";
 import errs from "../lib/error.js";
 import { configGet } from "../lib/config.js";
 import { createBackupEnvelope, openBackupEnvelope } from "../lib/backup-bundle.js";
-import { renderProtectionPolicy } from "../lib/protection.js";
+import { renderProtectionFiles } from "../lib/protection.js";
 import accessListModel from "../models/access_list.js";
 import accessListAuthModel from "../models/access_list_auth.js";
 import accessListClientModel from "../models/access_list_client.js";
@@ -466,7 +466,9 @@ const regenerateNginx = async ({ assetsChanged = true } = {}) => {
 	const protection = await settingModel.query().findById("http-protection");
 	if (protection) {
 		fs.mkdirSync("/data/nginx/protection", { recursive: true });
-		atomicWriteIfChanged("/data/nginx/protection/policy.conf", Buffer.from(renderProtectionPolicy(protection)), 0o640);
+		for (const [name, content] of Object.entries(renderProtectionFiles(protection))) {
+			atomicWriteIfChanged(path.join("/data/nginx/protection", name), Buffer.from(content), 0o640);
+		}
 	}
 
 	const defaultSite = await settingModel.query().findById("default-site");

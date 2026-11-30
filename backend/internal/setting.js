@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import errs from "../lib/error.js";
 import { applyConfigTransaction } from "../lib/nginx-transaction.js";
-import { normalizeProtectionSetting, renderProtectionPolicy } from "../lib/protection.js";
+import { normalizeProtectionSetting, protectionConfigEntries } from "../lib/protection.js";
+import { applyConfigBatch } from "../lib/nginx-config-batch.js";
 import settingModel from "../models/setting.js";
 import internalNginx from "./nginx.js";
 
@@ -90,12 +91,8 @@ const configureDefaultSite = async (row, previousRow) => {
 
 const configureProtection = async (row, previousRow) => {
 	try {
-		await applyConfigTransaction({
-			livePath: "/data/nginx/protection/policy.conf",
-			renderCandidate: async (candidatePath) => {
-				fs.mkdirSync("/data/nginx/protection", { recursive: true });
-				fs.writeFileSync(candidatePath, renderProtectionPolicy(row), { encoding: "utf8", mode: 0o640 });
-			},
+		await applyConfigBatch({
+			entries: protectionConfigEntries(row),
 			validate: () => internalNginx.test(),
 			reload: () => internalNginx.reload(),
 		});

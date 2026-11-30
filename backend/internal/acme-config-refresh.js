@@ -2,6 +2,8 @@ import fs from "node:fs";
 import { applyConfigBatch } from "../lib/nginx-config-batch.js";
 import { reconcileOrphanedHostConfigs } from "../lib/orphan-config-reconciliation.js";
 import internalNginx from "./nginx.js";
+import settingModel from "../models/setting.js";
+import { normalizeHostProtectionProfile, protectionConfigEntries } from "../lib/protection.js";
 import proxyHostModel from "../models/proxy_host.js";
 import redirectionHostModel from "../models/redirection_host.js";
 import deadHostModel from "../models/dead_host.js";
@@ -17,7 +19,10 @@ export const refreshAcmeHostConfigs = async () => {
 	let attempted = 0;
 	let updated = 0;
 	const errors = [];
-	const entries = [];
+	const protection = await settingModel.query().findById("http-protection");
+	if (!protection) throw new Error("HTTP protection setting is missing");
+	const entries = protectionConfigEntries(protection);
+	const policyPaths = new Set(entries.map(entry => entry.livePath));
 	for (const [model, type] of [
 		[proxyHostModel, "proxy_host"],
 		[redirectionHostModel, "redirection_host"],
@@ -39,9 +44,12 @@ export const refreshAcmeHostConfigs = async () => {
 					continue;
 				}
 			}
+			const profile = normalizeHostProtectionProfile(host.meta?.protection_profile);
+			const needsProtectionRefresh = ["standard", "aggressive"].includes(profile) &&
+				!current.includes(`include /data/nginx/protection/${profile}.conf;`);
 			if (current.includes(ACME_INCLUDE) &&
 				!current.includes("$npmi_analytics_block_ip") &&
-				!current.includes("$npmi_analytics_block_ua")) continue;
+				!current.includes("$npmi_analytics_block_ua") && !needsProtectionRefresh) continue;
 			attempted++;
 			entries.push({
 				livePath: filename,
@@ -55,12 +63,14 @@ export const refreshAcmeHostConfigs = async () => {
 				entries, validate: internalNginx.test, reload: internalNginx.reload,
 				log: (message) => logger.error(message),
 			});
-			updated = result.changed;
+			updated = result.changedPaths.filter(filename => !policyPaths.has(filename)).length;
+			const policyUpdated = result.changed - updated;
+			if (policyUpdated) logger.info(`HTTP protection reconciliation: updated ${policyUpdated} policy files`);
 		}
 	} catch (err) {
 		errors.push(err instanceof Error ? err.message : String(err));
 	}
-	if (attempted) logger.info(`ACME template refresh: updated ${updated}/${attempted} enabled host configs`);
+	if (attempted) logger.info(`ACME/protection template refresh: updated ${updated}/${attempted} enabled host configs`);
 	for (const message of errors) logger.error(`ACME template refresh failed: ${message}`);
 	return { attempted, updated, errors };
 };

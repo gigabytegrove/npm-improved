@@ -25,7 +25,7 @@ export async function applyConfigBatch({ entries, validate, reload, log = () => 
       if (item.after === null) throw new Error(`Missing candidate: ${entry.livePath}`);
     }
     const changed = staged.filter(item => !equal(item.before, item.after));
-    if (!changed.length) return { changed: 0 };
+    if (!changed.length) return { changed: 0, changedPaths: [] };
     for (const item of staged) {
       if (!equal(read(item.livePath), item.before)) throw new Error(`Concurrent config change: ${item.livePath}`);
     }
@@ -37,7 +37,7 @@ export async function applyConfigBatch({ entries, validate, reload, log = () => 
     await validate();
     activationAttempted = true;
     await reload();
-    return { changed: installed.length };
+    return { changed: installed.length, changedPaths: installed.map(item => item.livePath) };
   } catch (err) {
     const failures = [];
     for (const item of installed.reverse()) {

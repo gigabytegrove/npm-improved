@@ -22,14 +22,16 @@ Hosts can still explicitly select Standard or Aggressive.
 
 Designed as the normal public-service default:
 
-- 30 requests/second per client per host;
-- burst allowance of 60 requests;
-- 40 concurrent connections per client per host;
+- 250 requests/second per client per host (configurable from 1 to 2000);
+- burst allowance of 750 requests (configurable from 1 to 5000);
+- 128 concurrent requests/connections per client per host (configurable from 1 to 1024);
 - 15-second client-header timeout;
 - 30-second client-body timeout;
 - 30-second send timeout;
 - timed-out connections are reset;
 - request/connection limiting returns HTTP 429.
+
+The Standard limits are starting values, not a throughput guarantee. Adjust them under Settings → Protection. They apply equally to hosts inheriting Standard and hosts explicitly selecting Standard. An HTTP/2 concurrent request is accounted as a connection by Nginx. Aggressive remains unchanged; larger bursts permit more traffic from an abusive source as well as from legitimate clients.
 
 ### Aggressive
 
@@ -113,8 +115,8 @@ The generated global policy is stored at:
 /data/nginx/protection/policy.conf
 ```
 
-Saving Protection settings creates a candidate policy, validates the complete Nginx configuration with `nginx -t`, reloads Nginx, and only then commits the change. If validation or reload fails, NPM Improved restores both the previous policy file and the previous database setting.
+Saving Protection settings stages the global policy and both per-host profile includes as one batch, validates the complete Nginx configuration with `nginx -t`, reloads Nginx, and only then commits the change. If validation or reload fails, NPM Improved restores both the previous policy file and the previous database setting.
 
 ## Upgrade behavior
 
-Existing installations receive the managed policy file automatically. The default global profile is **Standard**. Review the Protection page after upgrading, especially for high-throughput APIs, WebSocket-heavy applications, or services where a single client legitimately opens many parallel connections.
+Existing installations reconcile managed policy files and migrate explicit Standard/Aggressive host directives on startup, without changing host choices or trusted networks. Identical files do not cause a reload. In NPMX, allow all nodes to finish upgrading before changing the new numeric fields. The default global profile is **Standard**. Review the Protection page after upgrading, especially for high-throughput APIs, WebSocket-heavy applications, or services where a single client legitimately opens many parallel connections.
