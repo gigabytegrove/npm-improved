@@ -93,6 +93,7 @@ const FILE_ROOTS = Object.freeze({
 });
 
 let restoreInProgress = false;
+let verifiedClusterConfig = null;
 
 const toPlain = (row) => (typeof row?.toJSON === "function" ? row.toJSON() : structuredClone(row));
 
@@ -398,6 +399,7 @@ const snapshotLiveFilesystem = () => {
 				recursive: true,
 				preserveTimestamps: true,
 				dereference: false,
+				verbatimSymlinks: true,
 			});
 		}
 	}
@@ -426,6 +428,7 @@ const restoreLiveFilesystemSnapshot = (rollbackRoot) => {
 					recursive: true,
 					preserveTimestamps: true,
 					dereference: false,
+				verbatimSymlinks: true,
 				});
 			}
 			continue;
@@ -438,6 +441,7 @@ const restoreLiveFilesystemSnapshot = (rollbackRoot) => {
 				recursive: true,
 				preserveTimestamps: true,
 				dereference: false,
+				verbatimSymlinks: true,
 			});
 		}
 	}
@@ -596,52 +600,54 @@ const ensureClusterAccessAssets = async (database) => {
 };
 
 const applyClusterPayload = async (bundle) => {
-	if (bundle.scope !== "cluster") {
-		throw new Error("Cluster synchronization payload has the wrong scope");
-	}
+	if (bundle.scope !== "cluster") throw new Error("Cluster synchronization payload has the wrong scope");
 	assertAccessListSnapshot(bundle.database, bundle.filesystem);
-
-	// The rollback snapshot must exclude node-local NPMX identity, just like
-	// an incoming cluster snapshot. replaceDatabase preserves it atomically.
-	const previousDatabase = await captureClusterDatabase();
-	const databaseChanged = !isDeepStrictEqual(previousDatabase, bundle.database);
-	const previousFiles = captureFilesystem("cluster");
-	const assetsChanged = !equalClusterRoots(previousFiles.roots, bundle.filesystem.roots);
-	if (!databaseChanged && !assetsChanged) {
-		return { ok: true, scope: "cluster", unchanged: true, restoredAt: new Date().toISOString(), source: bundle.source || {}, summary: summarize(bundle) };
-	}
-	const rollbackRoot = snapshotLiveFilesystem();
-
+	if (restoreInProgress) throw new Error("A restore or cluster synchronization is already in progress");
 	restoreInProgress = true;
+	let previousDatabase, rollbackRoot;
+	let databaseChanged = false;
 	try {
-		if (databaseChanged) await replaceDatabase(bundle.database, "cluster");
-		if (assetsChanged) restoreFilesystem(bundle);
-		await regenerateNginx({ assetsChanged });
-		// A Nginx reload or successful database import alone is insufficient:
-		// verify every replicated entity ID, security record, file, and symlink.
-		assertAppliedClusterDatabase(bundle.database, await captureClusterDatabase());
-		assertAppliedClusterFiles(bundle.filesystem, FILE_ROOTS);
-		removePath(rollbackRoot);
+		previousDatabase = await captureClusterDatabase();
+		databaseChanged = !isDeepStrictEqual(previousDatabase, bundle.database);
+		const previousFiles = captureFilesystem("cluster");
+		const assetsChanged = !equalClusterRoots(previousFiles.roots, bundle.filesystem.roots);
+		const digest = managedConfigDigest("/data/nginx", [...managedDirs, "protection"]);
+		const defaultSite = bundle.database.setting.find(row => row.id === "default-site");
+		const htmlMissing = ["html", "congratulations"].includes(defaultSite?.value) &&
+			!fs.existsSync("/data/nginx/default_www/index.html");
+		// Compare live state, not a cached remote checksum. A restart or
+		// out-of-band generated-config drift triggers local reconciliation.
+		const unchanged = !databaseChanged && !assetsChanged && !htmlMissing &&
+			verifiedClusterConfig === digest;
+		if (!unchanged) {
+			rollbackRoot = snapshotLiveFilesystem();
+			if (databaseChanged) await replaceDatabase(bundle.database, "cluster");
+			if (assetsChanged) restoreFilesystem(bundle);
+			await regenerateNginx({ assetsChanged });
+			assertAppliedClusterDatabase(bundle.database, await captureClusterDatabase());
+			assertAppliedClusterFiles(bundle.filesystem, FILE_ROOTS);
+			verifiedClusterConfig = managedConfigDigest("/data/nginx", [...managedDirs, "protection"]);
+		}
 		return {
-			ok: true,
-			scope: "cluster",
+			ok: true, scope: "cluster", unchanged,
 			restoredAt: new Date().toISOString(),
-			source: bundle.source || {},
-			summary: summarize(bundle),
+			source: bundle.source || {}, summary: summarize(bundle),
 		};
 	} catch (err) {
-		try {
-			await replaceDatabase(previousDatabase, "cluster");
-			restoreLiveFilesystemSnapshot(rollbackRoot);
-			await internalNginx.test();
-			await internalNginx.reload();
-		} catch (rollbackErr) {
-			err.rollbackError = rollbackErr;
+		verifiedClusterConfig = null;
+		if (rollbackRoot) {
+			try {
+				if (databaseChanged) await replaceDatabase(previousDatabase, "cluster");
+				restoreLiveFilesystemSnapshot(rollbackRoot);
+				await internalNginx.reload();
+			} catch (rollbackErr) {
+				err.rollbackError = rollbackErr;
+			}
 		}
 		throw err;
 	} finally {
 		restoreInProgress = false;
-		removePath(rollbackRoot);
+		if (rollbackRoot) removePath(rollbackRoot);
 	}
 };
 

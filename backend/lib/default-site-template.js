@@ -1,6 +1,6 @@
 import os from "node:os";
 import fs from "node:fs";
-import crypto from "node:crypto";
+import { atomicWriteIfChanged } from "./npmx-stability.js";
 import pjson from "../package.json" with { type: "json" };
 
 export const DEFAULT_SITE_TEMPLATE_VARIABLES = [
@@ -186,22 +186,17 @@ export const builtinDefaultSiteTemplate = ({ includeNode = true } = {}) => `<!do
 </html>
 `;
 
-// Refresh only the built-in page. Custom HTML, redirects and HTTP status modes
-// remain untouched. Atomic replacement prevents partial responses during boot.
+// Refresh the configured HTML template locally, without changing its source.
+// Redirect and HTTP status modes remain untouched.
 export const refreshBuiltinDefaultSite = async () => {
 	const { default: settingModel } = await import("../models/setting.js");
 	const row = await settingModel.query().findById("default-site");
-	if (row?.value !== "congratulations") return false;
+	if (!["congratulations", "html"].includes(row?.value)) return false;
 	const directory = "/data/nginx/default_www";
 	const output = directory + "/index.html";
-	const html = renderDefaultSiteTemplate(builtinDefaultSiteTemplate(), await getDefaultSiteTemplateContext());
+	const template = row.value === "html" ? String(row.meta?.html || "") : builtinDefaultSiteTemplate();
+	const html = renderDefaultSiteTemplate(template, await getDefaultSiteTemplateContext());
 	fs.mkdirSync(directory, { recursive: true, mode: 0o750 });
-	const temporary = output + "." + crypto.randomUUID() + ".tmp";
-	try {
-		fs.writeFileSync(temporary, html, { encoding: "utf8", mode: 0o640, flag: "wx" });
-		fs.renameSync(temporary, output);
-	} finally {
-		fs.rmSync(temporary, { force: true });
-	}
+	atomicWriteIfChanged(output, Buffer.from(html), 0o644);
 	return true;
 };

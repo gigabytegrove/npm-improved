@@ -318,6 +318,63 @@ def transition_embedded(root, target, tag):
         raise SystemExit(str(error))
 
 
+def normalize_app_name(root, version):
+    # Run only after the already-authorized updater has installed and verified
+    # this exact application version. No container stop, recreate, or move.
+    root = Path(root).resolve()
+    ids = subprocess.check_output(["docker", "ps", "-q", "--no-trunc",
+        "--filter", "label=com.docker.compose.service=app",
+        "--filter", "label=com.docker.compose.project.working_dir=" + str(root)],
+        text=True, timeout=15).splitlines()
+    if len(ids) != 1:
+        raise ValueError("Cannot identify exactly one running NPMi app for naming")
+    cid = ids[0]
+    actual = inspect_container(cid)
+    labels = actual["Config"]["Labels"]
+    if labels.get("org.opencontainers.image.version", "").lstrip("v") != version.lstrip("v"):
+        raise ValueError("Running NPMi image version does not match the verified updater")
+    if actual.get("State", {}).get("Health", {}).get("Status") != "healthy":
+        raise ValueError("NPMi must be healthy before normalizing its name")
+    config_files = labels.get("com.docker.compose.project.config_files", "").split(",")
+    if len(config_files) != 1:
+        raise ValueError("Multiple Compose files require preserving the existing name")
+    file = Path(config_files[0])
+    if file.parent.resolve() != root or file.is_symlink() or not file.is_file():
+        raise ValueError("Unsafe Compose file for naming")
+    original = file.read_bytes()
+    mode = file.stat().st_mode & 0o777
+    old = compose_model(root, file)
+    if old.get("name") != labels.get("com.docker.compose.project"):
+        raise ValueError("Compose identity mismatch")
+    if actual["Name"] == "/npm-improved" and old["services"]["app"].get("container_name") == "npm-improved":
+        return
+    conflicts = subprocess.check_output(["docker", "ps", "-aq", "--no-trunc",
+        "--filter", "name=^/npm-improved$"], text=True, timeout=15).splitlines()
+    if any(other != cid for other in conflicts):
+        raise ValueError("Canonical container name is already occupied; no container was removed")
+    raw = compose_model(root, file, raw=True)
+    raw["services"]["app"]["container_name"] = "npm-improved"
+    expected = copy.deepcopy(old)
+    expected["services"]["app"]["container_name"] = "npm-improved"
+    with tempfile.NamedTemporaryFile(dir=root, prefix=".npmi-name-", suffix=".yaml", delete=False) as handle:
+        candidate = Path(handle.name)
+    try:
+        atomic_bytes(candidate, (json.dumps(raw, indent=2) + "\n").encode(), mode)
+        if compose_model(root, candidate) != expected:
+            raise ValueError("Naming change would alter unrelated Compose settings")
+        os.replace(candidate, file)
+        try:
+            if actual["Name"] != "/npm-improved":
+                subprocess.run(["docker", "rename", cid, "npm-improved"], check=True, timeout=15)
+        except BaseException:
+            if inspect_container(cid)["Name"] != "/npm-improved":
+                atomic_bytes(file, original, mode)
+                raise
+        print("NPMi canonical container name verified; project and mounts unchanged")
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Project path required")
@@ -461,7 +518,9 @@ def main():
             processing.unlink(missing_ok=True)
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--transition-embedded":
+    if len(sys.argv) == 4 and sys.argv[1] == "--normalize-app-name":
+        normalize_app_name(*sys.argv[2:])
+    elif len(sys.argv) == 5 and sys.argv[1] == "--transition-embedded":
         transition_embedded(*sys.argv[2:])
     elif len(sys.argv) == 6 and sys.argv[1] == "--prepare-host-compose":
         prepare_host_compose(*sys.argv[2:])
