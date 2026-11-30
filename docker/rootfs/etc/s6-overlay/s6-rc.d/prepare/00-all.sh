@@ -45,9 +45,15 @@ if file.is_file() and not file.is_symlink():
             os.replace(name, file)
         finally:
             Path(name).unlink(missing_ok=True)
+directory = Path("/data/nginx/default_www")
+if directory.is_dir() and not directory.is_symlink():
+    os.chown(directory, int(os.environ["PUID"]), int(os.environ["PGID"]))
+    directory.chmod(0o755)
 for file in (Path("/var/www/html/index.html"), Path("/data/nginx/default_www/index.html")):
     if file.is_file() and not file.is_symlink():
         file.chmod(0o644)
+        if file.parent == directory:
+            os.chown(file, int(os.environ["PUID"]), int(os.environ["PGID"]))
 PY
 . /etc/s6-overlay/s6-rc.d/prepare/40-dynamic.sh
 . /etc/s6-overlay/s6-rc.d/prepare/45-admin-port.sh

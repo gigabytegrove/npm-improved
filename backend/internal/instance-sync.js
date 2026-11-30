@@ -1820,6 +1820,7 @@ const internalInstanceSync = {
 				ok: true,
 				syncedAt: completed,
 				heartbeatWarning,
+				unchanged: Boolean(result.unchanged),
 				primary: peer,
 				summary: result.summary,
 			};
@@ -1977,8 +1978,8 @@ const internalInstanceSync = {
 
 			if (status?.enabled && status.role === "secondary") {
 				try {
-					await internalInstanceSync.syncNow();
-					logger.info(`Instance synchronization completed from ${status.primaryUrl}`);
+					const result = await internalInstanceSync.syncNow();
+					logger.info(`Instance synchronization completed from ${status.primaryUrl}${result.unchanged ? " (unchanged; no writes)" : ""}`);
 				} catch (err) {
 					logger.warn(`Instance synchronization failed: ${err instanceof Error ? err.message : String(err)}`);
 				}

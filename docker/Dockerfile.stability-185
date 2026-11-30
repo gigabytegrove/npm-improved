@@ -14,7 +14,7 @@ ARG RELEASE_VERSION=1.8.5
 ARG DEPLOYMENT_LABEL=single-container-host
 ENV NPM_BUILD_VERSION=$RELEASE_VERSION NPM_BUILD_COMMIT=$BUILD_COMMIT NPM_BUILD_DATE=$BUILD_DATE
 COPY --from=updater-builder /out/npm-improved-updater /usr/local/bin/npm-improved-updater
-COPY backend/internal/update-manager.js backend/internal/disaster-recovery.js backend/internal/nginx.js /app/internal/
+COPY backend/internal/update-manager.js backend/internal/disaster-recovery.js backend/internal/nginx.js backend/internal/instance-sync.js /app/internal/
 COPY backend/lib/npmx-stability.js backend/lib/default-site-template.js /app/lib/
 COPY backend/templates/default.conf /app/templates/default.conf
 COPY backend/test/npmx-stability.test.js /app/test/npmx-stability.test.js

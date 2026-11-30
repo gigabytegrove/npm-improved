@@ -147,7 +147,7 @@ done
 sleep 15
 RELOAD=$(L "$S" cat /opt/npm-improved/data/nginx/.last-reload)
 [[ -n "$RELOAD" ]]
-SYNC_START=$(D "$S" logs npm-improved 2>&1 | grep -c 'Instance synchronization completed' || true)
+SYNC_START=$(D "$S" logs npm-improved 2>&1 | grep -c 'unchanged; no writes' || true)
 sample() {
   D "$S" exec npm-improved python3 -c '
 from pathlib import Path
@@ -184,7 +184,7 @@ read -r END_PSS END_WORKERS END_RETIRED <<< "$(sample)"
 ALLOW=$((BASE_PSS/4)); (( ALLOW >= 131072 )) || ALLOW=131072
 (( END_PSS <= BASE_PSS + ALLOW ))
 [[ $(L "$S" cat /opt/npm-improved/data/nginx/.last-reload) == "$RELOAD" ]]
-SYNC_END=$(D "$S" logs npm-improved 2>&1 | grep -c 'Instance synchronization completed' || true)
+SYNC_END=$(D "$S" logs npm-improved 2>&1 | grep -c 'unchanged; no writes' || true)
 (( SYNC_END >= SYNC_START + 8 ))
 [[ $(identity "$P") == "$PIDENT" && $(identity "$S") == "$SIDENT" ]]
 wait "$WATCH"; WATCH=""
