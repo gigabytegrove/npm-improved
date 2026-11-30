@@ -3082,16 +3082,67 @@ Option A is approved. Stable-only UI distribution in B is not the selected polic
 
 ### Q-061 — Administration interface structure and navigation
 
+Date: 2026-11-29
+Status: APPROVED — explicit owner decision, option A.
+Implementation status: NOT STARTED.
+Verification status: NOT TESTED (production implementation).
+
+#### Question and options presented
+
+- A — Familiar task-oriented horizontal navigation with grouped feature pages. Dashboard, Hosts (Proxy Hosts, Redirection Hosts, 404 Hosts, Streams), Access Lists, Certificates, Analytics, NPMX and Settings. Group operational and administrative settings within Settings or clearly labeled associated subnavigation. Preserve direct URLs, responsive compact navigation, discoverability and all approved features.
+- B — Expanded horizontal navigation with dedicated operational destinations, giving firewall, health/logs and administration additional top-level navigation.
+- C — Custom navigation structure.
+
+Advice presented: A keeps the most frequently used proxy features accessible without unnecessary primary navigation density. The two illustrated navigation bars were information-architecture proposals, not final full-page approval.
+
+#### Owner's verbatim answer
+
+> Q-061 — My decision: Familiar task-oriented horizontal navigation with grouped feature pages
+
+#### Binding requirements
+
+| ID | Normative requirement | Acceptance evidence |
+| --- | --- | --- |
+| UI-001 | NPMi MUST retain the approved name, three-arrow routing logo and wordmark, graphite #1F2937, blue #0D6EFD, white #FFFFFF, surface #F3F4F6 and Inter typography with a horizontal graphite application header and blue active navigation. Preserve the established light/dark branding. Final full-page visual designs remain subject to Q-062 approval. | Compare the implemented pages and theme tokens with the approved visual assets and full-page review. Verify consistent typography, logo, colors, active navigation, states and responsive presentation. |
+| UI-002 | Primary navigation MUST use the approved familiar task-oriented grouping: Dashboard, Hosts, Access Lists, Certificates, Analytics, NPMX and Settings. Hosts MUST expose Proxy Hosts, Redirection Hosts, 404 Hosts and Streams. HTTP protection must remain discoverable within applicable service configuration and analytics-assisted manual blocking. Settings MUST expose Update and the approved node-local infrastructure, security, operational and administrative features through clearly labeled destinations. Exact subpage grouping may be refined during approved full-page review without removing functionality. | Review complete route/feature mapping and exercise actual navigation to each approved feature. Verify Settings → Update, service editing and analytics-assisted blocking. Check direct links from relevant operational/status views. |
+| UI-003 | Provide direct routes/deep links, accessible keyboard interaction and visible focus, role-aware navigation and an accessible compact navigation mechanism for narrow displays. The page must remain usable without document-level horizontal overflow; data tables may scroll within their own regions. Navigation visibility MUST NOT replace server-side authorization. | Exercise all routes, keyboard and mobile navigation, deep links, browser history, focus and relevant role permissions at representative desktop and mobile widths. Attempt direct unauthorized requests and verify backend denial. |
+| UI-004 | Preserve straightforward immediate validated Save and Apply, actionable error and recovery states, and every approved feature. Do not introduce a generic dashboard-card-heavy redesign, unnecessary draft/apply workflow, redundant administrative subsystems or unapproved features through the page structure. Pending features such as Dynamic DNS MUST NOT become approved through provisional navigation. | Exercise representative approved workflows, validation failures and recovery on the actual application. Trace each destination to approved requirements; review visual and functional consistency against the owner-approved page design. |
+
+#### Scope and verification
+
+Option A is approved; expanded primary operational navigation in B is not selected. Preserve LOCK-003/006/008, FND-012–022, PRX-001–007, ADM-001–035 and all existing requirements. Exact production routes, form layout, component implementation and interactions remain engineering work within the approved design. No production implementation, release or deployment has been changed.
+
+### Q-062 — Complete administration page design review
+
 Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
 
-Select the administration layout before the complete page-design review. Preserve the previously approved NPMi name, routing-mark logo and wordmark, graphite #1F2937, blue #0D6EFD, surface #F3F4F6, white #FFFFFF, Inter typography and horizontal graphite application header with blue active navigation (LOCK-003). This decision concerns information architecture, not a redesign of the approved visual identity. Both options retain direct routing to individual pages, practical responsive behavior, accessible keyboard navigation and controls, appropriate role-aware navigation with independent server-side permission enforcement, approved light/dark branding, immediate validated Save and Apply, and every approved feature. Exact page composition and complete visual designs remain subject to Q-062 owner review.
+Review the full-page HTML design proposal, not a production implementation. The proposal reuses the established NPMi logo asset and dashboard composition, flat white workspace, graphite header, blue active controls and small diagonal corner accents, light-gray feature tiles, compact unboxed metrics, tables and health rows. Personality: practical, precise and familiar, drawing on the previously established NPMi reverse-proxy dashboard. Inter sans-serif with local system fallback in the standalone review; production local asset obligations remain unchanged. Approved palette and Q-061 horizontal grouped navigation are retained; darker blue #075BC9 is proposed for white-text control contrast, while #0D6EFD remains the signature accent. This contrast adjustment and detailed spacing/layout are subject to design approval, not silent changes to the approved palette.
 
-- A — Familiar task-oriented horizontal navigation with grouped feature pages. Preserve familiar NPM-style access to proxy functions in a horizontal graphite header. Proposed primary destinations: Dashboard, Hosts (Proxy Hosts, Redirection Hosts, 404 Hosts, Streams), Access Lists, Certificates, Analytics, NPMX and Settings. Group service protection with applicable proxy services and Access Lists; provide direct analytics-assisted block actions. Place node-local Firewall, operational Health/Logs/Audit, Users, Database/Storage, Backups, Dynamic DNS if subsequently approved, and Update within clearly labeled Settings destinations or appropriate dedicated subnavigation. Provide direct URLs and discoverable links from relevant dashboard or service status. Use a responsive compact menu on narrow screens, preserving access to every authorized destination without horizontal overflow. Keep normal workflows simple and avoid a generic dashboard-card-heavy redesign. Exact grouping may be refined during complete page review without introducing new features; Settings → Update remains binding.
-- B — Expanded horizontal product navigation with more top-level operational destinations. Preserve the same approved header, branding, responsive/accessibility requirements and feature coverage, but give Firewall, Health/Logs and Administration their own top-level destinations alongside the proxy, certificate, analytics and NPMX areas. Use responsive overflow/grouped navigation to maintain usability; retain Settings → Update. This prioritizes direct operational access at the cost of a denser primary header.
-- C — Another explicitly specified navigation structure consistent with the approved visual identity and all functional requirements.
+Review artifact: NPMi-2.0-Q062-design-review.html
+SHA-256: f0c61f9ac310ba43f8077baddcaf3a52ce7e045335301ef7fed677dbb9908061
+Size: 189067 bytes.
+Artifact supplied to the owner in the conversation; its exact bytes are not committed in this register. It is a standalone design-review document, not application code or release output.
 
-Advice only: A is recommended. A reverse proxy manager should make the most frequent tasks — hosts, access lists, certificates and analytics — immediately discoverable without turning every subsystem into a top-level menu. Status links can lead directly to health and relevant operational pages. This is a proposed information architecture, not final page design approval. Dynamic DNS and other not-yet-approved functionality must not be implemented solely because a provisional destination appears in a navigation proposal. Full-page design review remains a distinct owner decision. No new feature, frontend framework or external asset service is proposed.
+Review inventory (69 hash-routed example screens):
+- Dashboard.
+- Hosts: proxy hosts, redirects, 404 hosts, streams, proxy create/edit, redirect/404/stream editors.
+- Access Lists and editor; Certificates, issuance and import.
+- Analytics: overview, trends, traffic breakdown, HTTP routes and route detail, live host traffic, TCP/UDP observations, request history, connection history, IP directory/detail, user-agent directory/detail, errors/security, blocking/enforcement, performance, proxy-host analytics and manual block review.
+- NPMX: overview, pair/reconnect, authority transfer and reconciliation.
+- Settings: general/listeners, firewall and exception, management TLS, default/error pages, health, logs, audit, users and account editor, authentication/session policy, database/storage, backups/create/restore, analytics retention, update/review/failed-update recovery.
+- Account and TOTP enrollment; initial setup, sign-in, TOTP challenge, recovery code and elevation verification.
+- Loading, empty, validation failure, page not found, management unavailable and public default page.
 
-Acceptance criteria: pending explicit owner choice. Review a complete route/navigation inventory against every approved feature and role; verify discoverability, direct navigation/deep links, keyboard/focus behavior, narrow-screen access and appropriate light/dark presentation. Qualify actual role authorization independently of menu visibility and ensure no approved workflow is omitted. Verify Settings → Update and consistent approved branding; submit complete page designs for owner review before implementation. No implementation is authorized.
+The review includes example data, editable form controls, grouped navigation, responsive menu, page selector and light/dark switch. Review controls deliberately do not perform real administrative operations. Example field values, data, future versions, timeouts, provider selections and UI copy MUST NOT be interpreted as new approved defaults, implementation mechanisms or verified runtime behavior. DDNS, notifications and companion features remain outside the review until separately approved. The review's hash routes are not a binding production URL convention. Authentication views are represented inside the review shell; production authentication must follow prior secure access requirements. A full production accessibility audit, state/permission matrix, final visual comparison on actual installed application and backend functionality remain untested. Standalone font availability depends on the reviewing system.
 
-Subsequent answers must be committed and verified on branch 2.0 before proceeding. Q-061 is decision 4 of the maximum ten remaining after Q-057; no more than six further questions after Q-061, including final approval.
+Verification performed on the review artifact only: loaded its exact HTML into Chromium via Playwright set_content because the environment blocked file/HTTP navigation; exercised all 69 routes at 1440px and 360px viewport widths (138 route/width checks), no observed document-level horizontal overflow or JavaScript page errors; tested responsive menu, theme switch, page selector and simulated form submission. Inspected desktop dashboard screenshot. Direct file opening in the target user's browser and production accessibility/operations remain unverified. No runtime implementation or benchmark has occurred.
+
+- A — Approve this full-page visual direction and page organization as the design baseline, subject to implementation of all prior binding requirements. Do not approve synthetic data, unapproved settings/defaults or unimplemented functionality merely because they appear in the preview.
+- B — Revise the design using specific owner feedback before approving Q-062. Corrections remain within this same design-review decision; no new feature scope is implied.
+- C — Reject the proposed design baseline and provide the visual changes required, while preserving all previously approved functional and branding constraints unless explicitly amended.
+
+Advice only: approve A only if the actual reviewed design matches the desired established concept. The owner's visual review is the approval gate; the assistant's layout decisions and browser checks are not owner approval. Revise rather than proceed if the owner finds a mismatch. No implementation is authorized until consolidated requirements approval.
+
+Acceptance criteria: approved review artifact/version and owner feedback recorded; trace all approved features and meaningful states to implemented pages, confirm responsive and role-appropriate navigation, accessible interactions, consistent approved visual identity, real backend authorization, validation and recovery. Qualify the production application separately; the mockup is not evidence of functioning proxy, update, security or data operations.
+
+Subsequent answers must be committed and verified on branch 2.0 before proceeding. Q-062 is decision 5 of the maximum ten remaining after Q-057; no more than five further owner decisions after Q-062, including final approval. Design revision within Q-062 is not permission to add new substantive questions.
