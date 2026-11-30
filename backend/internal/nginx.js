@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { atomicWriteIfChanged } from "../lib/npmx-stability.js";
 import net from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -321,10 +322,7 @@ const internalNginx = {
 				const renderedHtml = renderDefaultSiteTemplate(sourceTemplate, context, { html: true });
 				const defaultRoot = "/data/nginx/default_www";
 				fs.mkdirSync(defaultRoot, { recursive: true, mode: 0o750 });
-				fs.writeFileSync(`${defaultRoot}/index.html`, renderedHtml, {
-					encoding: "utf8",
-					mode: 0o640,
-				});
+				atomicWriteIfChanged(`${defaultRoot}/index.html`, Buffer.from(renderedHtml), 0o644);
 			}
 
 			if (host.value === "redirect") {
@@ -415,7 +413,7 @@ const internalNginx = {
 				renderEngine
 					.parseAndRender(template, host)
 					.then((config_text) => {
-						fs.writeFileSync(filename, config_text, { encoding: "utf8" });
+						atomicWriteIfChanged(filename, Buffer.from(config_text), 0o640);
 						debug(logger, "Wrote config:", filename, config_text);
 
 						// Restore locations array

@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { atomicWriteIfChanged, reconcileClusterEntries, equalClusterRoots, managedConfigDigest } from "../lib/npmx-stability.js";
 import pjson from "../package.json" with { type: "json" };
 import db from "../db.js";
 import errs from "../lib/error.js";
@@ -356,7 +358,10 @@ const restoreFilesystem = (bundle) => {
 		// Current cluster snapshots must include the root and are validated.
 		if (name === "access" && bundle.scope !== "cluster" &&
 			!Object.hasOwn(bundle.filesystem.roots, "access")) continue;
-		restoreEntries(root, bundle.filesystem.roots[name] || []);
+		if (bundle.scope === "cluster") {
+			if (name === "default_www") continue;
+			reconcileClusterEntries(root, bundle.filesystem.roots[name] || []);
+		} else restoreEntries(root, bundle.filesystem.roots[name] || []);
 	}
 
 	if (bundle.scope === "disaster-recovery") {
@@ -438,25 +443,24 @@ const restoreLiveFilesystemSnapshot = (rollbackRoot) => {
 	}
 };
 
-const regenerateNginx = async () => {
-	for (const dir of ["proxy_host", "redirection_host", "dead_host", "stream", "default_host"]) {
-		const full = path.join("/data/nginx", dir);
-		removePath(full);
-		fs.mkdirSync(full, { recursive: true });
+const managedDirs = ["proxy_host", "redirection_host", "dead_host", "stream", "default_host"];
+const regenerateNginx = async ({ assetsChanged = true } = {}) => {
+	const before = managedConfigDigest("/data/nginx", [...managedDirs, "protection"]);
+	const desired = new Set();
+	for (const dir of managedDirs) {
+		fs.mkdirSync(path.join("/data/nginx", dir), { recursive: true });
 	}
 
 	const protection = await settingModel.query().findById("http-protection");
 	if (protection) {
 		fs.mkdirSync("/data/nginx/protection", { recursive: true });
-		fs.writeFileSync("/data/nginx/protection/policy.conf", renderProtectionPolicy(protection), {
-			encoding: "utf8",
-			mode: 0o640,
-		});
+		atomicWriteIfChanged("/data/nginx/protection/policy.conf", Buffer.from(renderProtectionPolicy(protection)), 0o640);
 	}
 
 	const defaultSite = await settingModel.query().findById("default-site");
 	if (defaultSite) {
 		await internalNginx.generateConfig("default", defaultSite);
+		desired.add(internalNginx.getConfigName("default", defaultSite.id));
 	}
 
 	const groups = [
@@ -474,11 +478,21 @@ const regenerateNginx = async () => {
 		const rows = await query;
 		for (const row of rows) {
 			await internalNginx.generateConfig(hostType, row);
+			desired.add(internalNginx.getConfigName(hostType, row.id));
 		}
 	}
 
-	await internalNginx.test();
-	await internalNginx.reload();
+	// Remove only obsolete managed configs after all replacements are in place.
+	for (const dir of managedDirs) {
+		const root = path.join("/data/nginx", dir);
+		for (const name of fs.readdirSync(root)) {
+			const filename = path.join(root, name);
+			if (name.endsWith(".conf") && !desired.has(filename)) fs.unlinkSync(filename);
+		}
+	}
+	const changed = before !== managedConfigDigest("/data/nginx", [...managedDirs, "protection"]);
+	if (changed || assetsChanged) await internalNginx.reload();
+	return changed || assetsChanged;
 };
 
 
@@ -590,13 +604,19 @@ const applyClusterPayload = async (bundle) => {
 	// The rollback snapshot must exclude node-local NPMX identity, just like
 	// an incoming cluster snapshot. replaceDatabase preserves it atomically.
 	const previousDatabase = await captureClusterDatabase();
+	const databaseChanged = !isDeepStrictEqual(previousDatabase, bundle.database);
+	const previousFiles = captureFilesystem("cluster");
+	const assetsChanged = !equalClusterRoots(previousFiles.roots, bundle.filesystem.roots);
+	if (!databaseChanged && !assetsChanged) {
+		return { ok: true, scope: "cluster", unchanged: true, restoredAt: new Date().toISOString(), source: bundle.source || {}, summary: summarize(bundle) };
+	}
 	const rollbackRoot = snapshotLiveFilesystem();
 
 	restoreInProgress = true;
 	try {
-		await replaceDatabase(bundle.database, "cluster");
-		restoreFilesystem(bundle);
-		await regenerateNginx();
+		if (databaseChanged) await replaceDatabase(bundle.database, "cluster");
+		if (assetsChanged) restoreFilesystem(bundle);
+		await regenerateNginx({ assetsChanged });
 		// A Nginx reload or successful database import alone is insufficient:
 		// verify every replicated entity ID, security record, file, and symlink.
 		assertAppliedClusterDatabase(bundle.database, await captureClusterDatabase());
