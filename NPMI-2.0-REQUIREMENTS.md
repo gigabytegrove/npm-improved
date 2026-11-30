@@ -3114,7 +3114,7 @@ Option A is approved; expanded primary operational navigation in B is not select
 
 ### Q-062 — Complete administration page design review
 
-Status: OPEN — awaiting explicit owner answer. No option is preselected or approved.
+Status: REJECTED — owner explicitly rejected the original visual proposal; replacement review remains OPEN within Q-062. No visual approval or implementation authorization.
 
 Review the full-page HTML design proposal, not a production implementation. The proposal reuses the established NPMi logo asset and dashboard composition, flat white workspace, graphite header, blue active controls and small diagonal corner accents, light-gray feature tiles, compact unboxed metrics, tables and health rows. Personality: practical, precise and familiar, drawing on the previously established NPMi reverse-proxy dashboard. Inter sans-serif with local system fallback in the standalone review; production local asset obligations remain unchanged. Approved palette and Q-061 horizontal grouped navigation are retained; darker blue #075BC9 is proposed for white-text control contrast, while #0D6EFD remains the signature accent. This contrast adjustment and detailed spacing/layout are subject to design approval, not silent changes to the approved palette.
 
@@ -3145,4 +3145,33 @@ Advice only: approve A only if the actual reviewed design matches the desired es
 
 Acceptance criteria: approved review artifact/version and owner feedback recorded; trace all approved features and meaningful states to implemented pages, confirm responsive and role-appropriate navigation, accessible interactions, consistent approved visual identity, real backend authorization, validation and recovery. Qualify the production application separately; the mockup is not evidence of functioning proxy, update, security or data operations.
 
-Subsequent answers must be committed and verified on branch 2.0 before proceeding. Q-062 is decision 5 of the maximum ten remaining after Q-057; no more than five further owner decisions after Q-062, including final approval. Design revision within Q-062 is not permission to add new substantive questions.
+#### Owner's verbatim answer — original proposal rejected
+
+> Q-062 — My decision: Reject the proposed design baseline
+> Additional binding requirements: too bulky and "wannabe high tech"
+
+#### Binding design correction
+
+UI-005 — The original Q-062 design proposal MUST NOT be adopted as the visual baseline. The replacement MUST be compact, restrained and practical rather than bulky or artificially high-tech. Preserve the previously approved NPMi visual identity, grouped horizontal navigation, functional scope, responsive accessibility and security requirements. The owner's rejection does not authorize changing the product architecture, removing features, or substituting a different logo or brand. Concrete visual treatments remain proposals until explicitly approved.
+
+Acceptance evidence: owner review of a revised complete page design, consistent compact spacing and typography, restrained visual hierarchy, readily usable forms/tables, and preservation of all approved routes/features. No production implementation or visual approval has occurred.
+
+#### Compact revision 2 — PROPOSED; Q-062 remains OPEN
+
+Review artifact: NPMi-2.0-Q062-compact.html
+SHA-256: 32e2ed10584914474cdb1109494e9290bf054ccf2fdfa5156a20631e89c44b4f
+Size: 180369 bytes.
+The exact artifact is supplied in the conversation; its bytes are not committed in this register.
+
+Design brief: practical, understated, familiar; reference: conventional NPM-style administration interface. Preserve the exact prior logo asset and existing approved graphite #1F2937, signature blue #0D6EFD, light surface #F3F4F6, white #FFFFFF and Inter typography with system fallback in the prototype. Keep the proposed darker control blue #075BC9 for white-text contrast pending approval. Use a 52px desktop horizontal header, 14px base type, 23px page headings, 16px section headings, 32px desktop controls, nominal 36px table rows, 4px control corners, 20px/24px workspace padding, text-only main navigation, flat compact summary strip with dividers, plain health rows, thin table separators and restrained unfilled line charts. Remove oversized feature icons, decorative corner wedges, large tiles, unnecessary rounding and inflated spacing. Mobile controls and wrapping retain practical usable sizing. Theme switch and review selector are prototype controls, not additional product navigation. CSS tokens encode the proposed design. The existing 69 review routes, forms and synthetic data are retained without adding feature scope; the preview is not a complete backend or evidence that all approved production features work.
+
+Verification of revision only: actual Chromium/Playwright set_content execution, all 69 routes at 1440px and 360px (138 route/viewport checks); a mobile dashboard overflow caused by an absolutely positioned screen-reader-only table label was found and corrected by containing its positioning within the scroll region. Final checks found no document-level horizontal overflow or JavaScript page errors. Responsive navigation, theme switch, page selector and simulated form submission were exercised. Desktop and mobile dashboard screenshots inspected. Production accessibility, exact font availability, complete interaction/permission states and real operations remain unqualified. No production code, release or deployment modified.
+
+Options:
+- A — Approve compact revision 2 as the full-page visual direction and organization, subject to all prior approved requirements; example values and mock operations do not become approved runtime settings or implementation evidence.
+- B — Require further revision within Q-062; provide concrete feedback.
+- C — Reject compact revision 2; retain all prior branding and functional approvals while revising the visual proposal.
+
+Advice only: review the actual compact HTML rather than approve a description. No choice is preselected. No implementation is authorized until consolidated requirements approval.
+
+Q-062 remains decision 5 of the maximum ten after Q-057. Design correction stays within this decision; no additional substantive question is introduced. Commit and verify the owner's approval before proceeding to Q-063. Five owner decisions maximum after Q-062, including final approval.
