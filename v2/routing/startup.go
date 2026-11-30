@@ -14,38 +14,27 @@ import (
 )
 
 // StartupRecovery holds the same exclusive lock used by Save until the
-// restored generation is verified or startup is abandoned. The rollback
-// journal remains durable across crashes at every step before confirmation.
-// This operates only on a generated active.conf with a pending rollback.conf.
+// generated configuration is verified or startup is abandoned. A pending
+// rollback journal remains durable until the restored generation is verified.
 type StartupRecovery struct {
 	engine  Engine
 	old     []byte
 	rev     string
+	journal bool
 	release func()
 	once    sync.Once
 }
 
-// PrepareStartup restores the last committed generation BEFORE starting NGINX.
-// Call only when the supervised master has exited. A nil recovery means there
-// is no pending journal (including the unmanaged development fixture path).
+// PrepareStartup validates every managed startup and restores the last
+// committed generation if a rollback journal exists. Unmanaged development
+// fixtures are identified by their distinct configuration filename.
 func PrepareStartup(ctx context.Context, nginx, conf string, timeout time.Duration) (*StartupRecovery, error) {
 	if filepath.Base(conf) != "active.conf" {
 		return nil, nil
 	}
 	root := filepath.Dir(conf)
 	e := Engine{Runtime: Runtime{Root: root}, Nginx: nginx, Timeout: timeout}
-	if _, err := os.Lstat(e.path("rollback.conf")); os.IsNotExist(err) {
-		active, readErr := readRegular(conf)
-		if readErr != nil {
-			return nil, readErr
-		}
-		if _, revErr := revision(active); revErr != nil {
-			return nil, nil
-		}
-	} else if err != nil {
-		return nil, err
-	}
-	if !filepath.IsAbs(nginx) || !safePath.MatchString(root) || filepath.Clean(conf) != conf || timeout <= 0 {
+	if !filepath.IsAbs(nginx) || !safePath.MatchString(root) || filepath.Clean(conf) != conf || len(e.path("revision.sock")) > 100 || timeout <= 0 {
 		return nil, fmt.Errorf("invalid startup recovery settings")
 	}
 	unlock, err := e.lockRoot()
@@ -58,21 +47,25 @@ func PrepareStartup(ctx context.Context, nginx, conf string, timeout time.Durati
 			unlock()
 		}
 	}()
-	old, err := readRegular(e.path("rollback.conf"))
+	if _, err = e.master(); err == nil {
+		return nil, fmt.Errorf("refusing startup while managed NGINX master is live")
+	}
+	path := e.path("rollback.conf")
+	old, err := readRegular(path)
+	journal := true
 	if os.IsNotExist(err) {
-		return nil, e.clearStaleRevisionSocket()
+		journal = false
+		path = conf
+		old, err = readRegular(path)
 	}
 	if err != nil {
 		return nil, err
 	}
 	rev, err := revision(old)
 	if err != nil {
-		return nil, fmt.Errorf("invalid rollback journal: %w", err)
+		return nil, fmt.Errorf("invalid managed startup configuration: %w", err)
 	}
-	if _, err = e.master(); err == nil {
-		return nil, fmt.Errorf("refusing startup recovery while managed NGINX master is live")
-	}
-	if err = e.command(ctx, "-t", "-c", e.path("rollback.conf")); err != nil {
+	if err = e.command(ctx, "-t", "-c", path); err != nil {
 		return nil, fmt.Errorf("last committed configuration failed validation: %w", err)
 	}
 	if err = ctx.Err(); err != nil {
@@ -81,20 +74,21 @@ func PrepareStartup(ctx context.Context, nginx, conf string, timeout time.Durati
 	if err = e.clearStaleRevisionSocket(); err != nil {
 		return nil, err
 	}
-	if err = replace(conf, old); err != nil {
-		return nil, fmt.Errorf("restore startup configuration: %w", err)
+	if journal {
+		if err = replace(conf, old); err != nil {
+			return nil, fmt.Errorf("restore startup configuration: %w", err)
+		}
 	}
 	keep = true
-	return &StartupRecovery{engine: e, old: old, rev: rev, release: unlock}, nil
+	return &StartupRecovery{engine: e, old: old, rev: rev, journal: journal, release: unlock}, nil
 }
 
 // Abort releases the lock without clearing any journal. Call when spawning
 // the master fails. Do not call concurrently with Confirm.
 func (s *StartupRecovery) Abort() { s.once.Do(s.release) }
 
-// Confirm clears the pending journal only after the newly spawned master with
-// the expected PID is observed serving the restored revision. A failure leaves
-// the journal intact; a subsequent restart can safely retry recovery.
+// Confirm checks the exact managed master and its served revision. A failed
+// confirmation retains any journal and must trigger isolated recovery.
 func (s *StartupRecovery) Confirm(ctx context.Context, pid int) error {
 	defer s.Abort()
 	ctx, cancel := context.WithTimeout(ctx, s.engine.Timeout)
@@ -110,7 +104,7 @@ func (s *StartupRecovery) Confirm(ctx context.Context, pid int) error {
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("restored master not observed: %w", ctx.Err())
+			return fmt.Errorf("managed master not observed: %w", ctx.Err())
 		case <-tick.C:
 		}
 	}
@@ -119,19 +113,22 @@ func (s *StartupRecovery) Confirm(ctx context.Context, pid int) error {
 	}
 	current, err := s.engine.master()
 	if err != nil || current.pid != pid || current.started != m.started {
-		return fmt.Errorf("restored master changed during verification")
+		return fmt.Errorf("managed master changed during verification")
 	}
-	for _, n := range []string{"active.conf", "rollback.conf"} {
-		b, err := readRegular(s.engine.path(n))
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(b, s.old) {
-			return fmt.Errorf("startup recovery state changed: %s", n)
-		}
+	b, err := readRegular(s.engine.path("active.conf"))
+	if err != nil || !bytes.Equal(b, s.old) {
+		return fmt.Errorf("managed startup configuration changed")
 	}
-	if err := s.engine.clearJournal(); err != nil {
-		return fmt.Errorf("startup journal cleanup: %w", err)
+	if s.journal {
+		b, err = readRegular(s.engine.path("rollback.conf"))
+		if err != nil || !bytes.Equal(b, s.old) {
+			return fmt.Errorf("startup rollback journal changed")
+		}
+		if err := s.engine.clearJournal(); err != nil {
+			return fmt.Errorf("startup journal cleanup: %w", err)
+		}
+	} else if _, err = os.Lstat(s.engine.path("rollback.conf")); !os.IsNotExist(err) {
+		return fmt.Errorf("unexpected rollback state during startup")
 	}
 	return nil
 }

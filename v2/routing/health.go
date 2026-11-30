@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -36,11 +37,22 @@ type HealthSession struct {
 
 func cloneConfig(c Config) Config {
 	out := c
+	out.Pages.Pages = maps.Clone(c.Pages.Pages)
+	out.Pages.Errors = maps.Clone(c.Pages.Errors)
+	out.AccessLists = maps.Clone(c.AccessLists)
+	for id, list := range out.AccessLists {
+		list.Allow = append([]string(nil), list.Allow...)
+		list.Deny = append([]string(nil), list.Deny...)
+		out.AccessLists[id] = list
+	}
 	out.Streams = cloneStreams(c.Streams)
 	out.Proxies = append([]Proxy(nil), c.Proxies...)
 	for i := range out.Proxies {
 		p := &out.Proxies[i]
 		p.Upstream = cloneUpstream(p.Upstream)
+		p.AccessLists = append([]string(nil), p.AccessLists...)
+		p.ErrorPages = maps.Clone(p.ErrorPages)
+		p.ForwardedSource.Trusted = append([]string(nil), p.ForwardedSource.Trusted...)
 		p.Names = append([]string(nil), p.Names...)
 		p.Pool.Backends = append([]Backend(nil), p.Pool.Backends...)
 		for j := range p.Pool.Backends {
@@ -70,10 +82,12 @@ func cloneConfig(c Config) Config {
 	out.Redirects = append([]Redirect(nil), c.Redirects...)
 	for i := range out.Redirects {
 		out.Redirects[i].Names = append([]string(nil), c.Redirects[i].Names...)
+		out.Redirects[i].ErrorPages = maps.Clone(c.Redirects[i].ErrorPages)
 	}
 	out.DeadHosts = append([]Dead(nil), c.DeadHosts...)
 	for i := range out.DeadHosts {
 		out.DeadHosts[i].Names = append([]string(nil), c.DeadHosts[i].Names...)
+		out.DeadHosts[i].ErrorPages = maps.Clone(c.DeadHosts[i].ErrorPages)
 	}
 	return out
 }

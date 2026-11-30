@@ -73,7 +73,12 @@ func TestHealthTruthAndHeaderSpoof(t *testing.T) {
 	if w.Code != 503 || !bytes.Contains(w.Body.Bytes(), []byte("unknown")) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if e := os.WriteFile(path, []byte(`{"nginx":{"state":"running","starts":1}}`), 0600); e != nil {
+	id, e := processID(os.Getpid())
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := statusPublisher{path: path, producer: id}
+	if e := p.publish(map[string]status{"nginx": {State: "running", Starts: 1, Identity: id}}, time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	w = httptest.NewRecorder()

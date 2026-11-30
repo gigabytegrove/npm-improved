@@ -25,6 +25,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/gigabytegrove/npm-improved/v2/routing"
 )
 
 type config struct {
@@ -202,16 +204,20 @@ func handler(c config, path string) http.Handler {
 			http.Error(w, "Method not allowed", 405)
 			return
 		}
-		m := map[string]status{}
-		b, e := os.ReadFile(path)
-		if e != nil || json.Unmarshal(b, &m) != nil || m["nginx"].State == "" {
-			m = map[string]status{"nginx": {State: "unknown"}}
+		state := readStatus(path, time.Now())
+		configuration := "unverified"
+		ready := state.State == "running"
+		if ready && filepath.Base(c.Conf) == "active.conf" {
+			ready = routing.ProbeActive(r.Context(), c.Conf, state.Identity.PID) == nil
+			if ready {
+				configuration = "verified"
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if m["nginx"].State != "running" {
+		if !ready {
 			w.WriteHeader(503)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"admin": "responding", "nginx_process": m["nginx"], "traffic_health": "unverified"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"admin": "responding", "nginx_process": map[string]any{"state": state.State, "starts": state.Starts}, "configuration": configuration, "traffic_health": "unverified"})
 	})
 }
 func admin(c config, path string) error {

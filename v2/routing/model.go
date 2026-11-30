@@ -34,14 +34,17 @@ type Location struct {
 	TLS           *UpstreamTLS
 }
 type Proxy struct {
-	Names       []string
-	Disabled    bool
-	Pool        Pool
-	Locations   []Location
-	WebSocket   bool
-	Upstream    UpstreamSettings
-	Certificate CertificateRef
-	ForceSSL    bool
+	Names           []string
+	Disabled        bool
+	Pool            Pool
+	Locations       []Location
+	WebSocket       bool
+	Upstream        UpstreamSettings
+	Certificate     CertificateRef
+	ForceSSL        bool
+	ErrorPages      map[int]string
+	AccessLists     []string
+	ForwardedSource ForwardedSource
 }
 type Redirect struct {
 	Names        []string
@@ -51,16 +54,20 @@ type Redirect struct {
 	PreservePath bool
 	Certificate  CertificateRef
 	ForceSSL     bool
+	ErrorPages   map[int]string
 }
 type Dead struct {
-	Names    []string
-	Disabled bool
+	Names      []string
+	Disabled   bool
+	ErrorPages map[int]string
 }
 type Config struct {
-	Proxies   []Proxy
-	Redirects []Redirect
-	DeadHosts []Dead
-	Streams   []Stream
+	Proxies     []Proxy
+	Redirects   []Redirect
+	DeadHosts   []Dead
+	Streams     []Stream
+	Pages       PageLibrary
+	AccessLists map[string]AccessList
 }
 type Runtime struct {
 	Root         string
@@ -176,7 +183,7 @@ func pathOK(s string) bool {
 }
 func destination(d Redirect) (string, error) {
 	u, e := url.Parse(d.Destination)
-	if e != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Opaque != "" || u.Hostname() == "" || strings.ContainsAny(d.Destination, "\x00\r\n\t \"'\\$;{}#") {
+	if e != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Opaque != "" || u.Hostname() == "" || strings.ContainsAny(d.Destination, "\x00\r\n\t \"'\\$;{}") {
 		return "", fmt.Errorf("invalid redirect URL")
 	}
 	if ip, e := netip.ParseAddr(u.Hostname()); e != nil {
@@ -185,6 +192,9 @@ func destination(d Redirect) (string, error) {
 		}
 	} else if ip.Zone() != "" {
 		return "", fmt.Errorf("invalid redirect address")
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return "", fmt.Errorf("invalid redirect port")
 	}
 	if p := u.Port(); p != "" {
 		n, e := strconv.Atoi(p)
@@ -198,10 +208,24 @@ func destination(d Redirect) (string, error) {
 		return "", fmt.Errorf("unsupported redirect status")
 	}
 	if d.PreservePath {
-		if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery {
-			return "", fmt.Errorf("path preservation requires an origin-only destination in this development compiler")
+		// Keep the original escaped request URI, not the normalized $uri.
+		// A configured path is a prefix; configured query parameters precede
+		// original request parameters. Fragments always follow the query.
+		target := u.Scheme + "://" + u.Host + strings.TrimRight(u.EscapedPath(), "/")
+		if u.RawQuery != "" || u.ForceQuery {
+			target += "${npmi_redirect_path}?" + u.RawQuery
+			if u.RawQuery != "" {
+				target += "${npmi_redirect_append}"
+			} else {
+				target += "${npmi_redirect_query}"
+			}
+		} else {
+			target += "${request_uri}"
 		}
-		return strings.TrimSuffix(d.Destination, "/") + "$request_uri", nil
+		if u.Fragment != "" {
+			target += "#" + u.EscapedFragment()
+		}
+		return target, nil
 	}
 	return d.Destination, nil
 }
@@ -219,7 +243,7 @@ func validateRuntime(r Runtime) error {
 }
 
 // Render compiles the complete development HTTP configuration. It accepts no raw directives.
-// Access lists, custom pages and production certificate lifecycle remain incomplete.
+// Basic Authentication and production certificate lifecycle remain incomplete.
 // Upstream policy is compiled at each location; health exclusion remains derived.
 // No UI/API exposes this partial model.
 func Render(r Runtime, c Config, rev string) ([]byte, error) {
@@ -228,6 +252,17 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 	}
 	if !revisionPattern.MatchString(rev) {
 		return nil, fmt.Errorf("invalid revision")
+	}
+	if err := validateRedirectCycles(r, c); err != nil {
+		return nil, err
+	}
+	pages, err := newPageCompiler(c.Pages)
+	if err != nil {
+		return nil, err
+	}
+	access, err := newAccessCompiler(c.AccessLists)
+	if err != nil {
+		return nil, err
 	}
 	var upstreams, servers strings.Builder
 	used := map[string]bool{}
@@ -321,12 +356,27 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 				return nil, fmt.Errorf("invalid replacement prefix")
 			}
 		}
+		accessDirectives, e := access.host(p.AccessLists, i)
+		if e != nil {
+			return nil, e
+		}
+		forwarded, e := sourceDirectives(p.ForwardedSource)
+		if e != nil {
+			return nil, e
+		}
+		pageLocations, e := pages.errorLocations(p.ErrorPages)
+		if e != nil {
+			return nil, e
+		}
 		if e = start(n, p.Certificate, p.ForceSSL, !p.Disabled); e != nil {
 			return nil, e
 		}
 		if p.Disabled {
 			continue
 		}
+		servers.WriteString(pageLocations)
+		servers.WriteString(forwarded)
+		servers.WriteString(accessDirectives)
 		id := fmt.Sprintf("npmi_pool_%d", i)
 		fmt.Fprintf(&upstreams, " upstream %s {\n", id)
 		if p.Pool.Algorithm == "least_conn" || p.Pool.Algorithm == "ip_hash" {
@@ -346,7 +396,7 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		if allExcluded {
 			servers.WriteString("  location / { return 503; }\n")
 		} else {
-			fmt.Fprintf(&servers, "  location / { %sproxy_pass %s://%s; }\n", directives, scheme, id)
+			fmt.Fprintf(&servers, "  location / { proxy_intercept_errors off; %sproxy_pass %s://%s; }\n", directives, scheme, id)
 		}
 		for _, l := range p.Locations {
 			a, _ := address(l.Backend)
@@ -354,7 +404,7 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 				a += *l.ReplacePrefix
 			}
 			ls, ld, _ := upstreamDirectives(locationSettings(p.Upstream, l), []Backend{l.Backend}, p.WebSocket)
-			fmt.Fprintf(&servers, "  location ^~ %s { %sproxy_pass %s://%s; }\n", l.Prefix, ld, ls, a)
+			fmt.Fprintf(&servers, "  location ^~ %s { proxy_intercept_errors off; %sproxy_pass %s://%s; }\n", l.Prefix, ld, ls, a)
 		}
 		servers.WriteString(" }\n")
 	}
@@ -375,11 +425,16 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 				return nil, fmt.Errorf("redirect loops to source hostname %s", h)
 			}
 		}
+		pageLocations, e := pages.errorLocations(d.ErrorPages)
+		if e != nil {
+			return nil, e
+		}
 		if e = start(n, d.Certificate, d.ForceSSL, !d.Disabled); e != nil {
 			return nil, e
 		}
 		if !d.Disabled {
-			fmt.Fprintf(&servers, "  return %d \"%s\";\n }\n", d.Code, target)
+			servers.WriteString(pageLocations)
+			fmt.Fprintf(&servers, "  location / { return %d \"%s\"; }\n }\n", d.Code, target)
 		}
 	}
 	for _, d := range c.DeadHosts {
@@ -387,19 +442,28 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		if e != nil {
 			return nil, e
 		}
+		pageLocations, e := pages.errorLocations(d.ErrorPages)
+		if e != nil {
+			return nil, e
+		}
 		if e = start(n, "", false, !d.Disabled); e != nil {
 			return nil, e
 		}
 		if !d.Disabled {
-			servers.WriteString("  return 404;\n }\n")
+			servers.WriteString(pageLocations)
+			servers.WriteString("  location / { return 404; }\n }\n")
 		}
 	}
 	stream, err := renderStreams(r, c.Streams)
 	if err != nil {
 		return nil, err
 	}
+	defaultResponse, err := pages.defaultResponse()
+	if err != nil {
+		return nil, err
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# npmi-revision %s\n%sworker_processes 1;\npid %s/nginx.pid;\nerror_log stderr;\nevents { worker_connections 128; }\nhttp {\n access_log off;\n map $http_upgrade $npmi_connection { default upgrade; '' close; }\n server { listen %s default_server; server_name _; return 404; }\n server { listen unix:%s/revision.sock; server_name _; location / { return 200 '%s'; } }\n", rev, streamModule(r, stream), r.Root, listen, r.Root, rev)
+	fmt.Fprintf(&b, "# npmi-revision %s\n%sworker_processes 1;\npid %s/nginx.pid;\nerror_log stderr;\nevents { worker_connections 128; }\nhttp {\n access_log off;\n map $http_upgrade $npmi_connection { default upgrade; '' close; }\n %s server { listen %s default_server; server_name _;%s }\n server { listen unix:%s/revision.sock; server_name _; location / { return 200 '%s'; } }\n", rev, streamModule(r, stream), r.Root, redirectMaps+pages.globals.String()+access.globals.String(), listen, defaultResponse, r.Root, rev)
 	if r.HTTPSPort != 0 {
 		fmt.Fprintf(&b, " server { listen %s ssl default_server; ssl_reject_handshake on; }\n", net.JoinHostPort(r.HTTPSBind.String(), strconv.Itoa(r.HTTPSPort)))
 	}
