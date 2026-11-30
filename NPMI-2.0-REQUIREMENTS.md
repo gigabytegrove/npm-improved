@@ -3175,3 +3175,35 @@ Options:
 Advice only: review the actual compact HTML rather than approve a description. No choice is preselected. No implementation is authorized until consolidated requirements approval.
 
 Q-062 remains decision 5 of the maximum ten after Q-057. Design correction stays within this decision; no additional substantive question is introduced. Commit and verify the owner's approval before proceeding to Q-063. Five owner decisions maximum after Q-062, including final approval.
+
+#### Owner's verbatim answer — compact revision 2 not approved
+
+> Q-062 — My decision: Require further revision within Q-062
+> Additional binding requirements: I never used the words compact. I explictly said it was trying to be too high tech. I do not like this design direction at all, further more, this is locked in dark mode, even if I try to use light mode.
+
+Status: revision 2 REJECTED as visual baseline; Q-062 remains OPEN. The previous assistant incorrectly interpreted the owner's feedback as a compactness requirement. The compactness language in UI-005 is superseded by UI-006 below; retain the original record for traceability. No dimensions, density targets or compact styling are owner-approved merely because they appeared in revision 2.
+
+| ID | Binding requirement | Acceptance evidence |
+| --- | --- | --- |
+| UI-006 | The revised visual direction MUST avoid an artificially high-tech appearance and the rejected visual designs. Do not substitute an unrequested compactness requirement for that feedback. Preserve the approved name, logo, visual identity, grouped horizontal primary navigation and functional scope. A replacement design requires explicit owner approval. | Owner reviews the actual replacement page designs; confirm no unapproved density restriction or change to existing functionality and navigation. |
+| UI-007 | Light and dark presentation MUST be genuinely selectable. Explicit light selection MUST render the light interface rather than remain locked in dark presentation. Theme controls MUST reflect and modify a consistent effective theme across pages. Verify actual rendered backgrounds, text and inputs, not merely the selected label. | Exercise light → dark → light from each applicable theme control on desktop/mobile, including a dark OS preference; inspect rendered colors and readable states and verify theme persistence behavior as appropriate in production. |
+
+#### Traditional revision 3 — PROPOSED; Q-062 remains OPEN
+
+Review artifact: NPMi-2.0-Q062-traditional.html
+SHA-256: 434e1e133d49f707342ab50f879d1521abde2fa3775f7c8efa3868b018427e5c
+Size: 182344 bytes.
+The exact artifact is supplied in the conversation; its bytes are not committed to this register.
+
+Design brief: straightforward, conventional, professional; reference: traditional web hosting administration panels. Preserve exact established NPMi logo asset, #1F2937 graphite header, #0D6EFD signature blue, #F3F4F6 light workspace, #FFFFFF surfaces and Inter sans-serif with local system fallback in the standalone preview. The #075BC9 control blue remains a proposed contrast adjustment, not a silently approved palette change. Replace the dashboard feature strip and large metric presentation with conventional service summary tables, traffic statistics in ordinary label/value rows, recent hosts and plain health information. Use conventional white work areas on a light gray canvas, restrained borders, 4px corners, 64px header, 15px base type, 27px heading, 38px desktop controls, 44px nominal table rows and 18–24px section spacing/padding; these are proposed design values, not owner-mandated compactness. Keep seven approved horizontal primary destinations. Propose a left-hand secondary menu for longer Settings/Analytics groups and horizontal secondary links for shorter groups; responsive menus retain access on narrow displays. Use a conventional separate authentication layout without ordinary main navigation. The same 69 review routes and example data are retained; no new product capability is approved.
+
+Theme correction: one explicit root-level theme state, synchronized between the review selector and General Settings selector. Normalize theme values to prevent capitalization mismatch. Default preview opens in light mode even when Chromium reports a dark system preference; explicit selections update document color-scheme and actual surface/text colors. The preview's initial theme is not approval of an unasked production preference/persistence policy. Browser forced-dark extensions or the owner's actual browser configuration cannot be verified here; the original reported failure on that browser is not claimed reproduced. A disconnected settings selector in the prior artifact was confirmed by inspection. The new selector capitalization bug was caught and corrected during testing.
+
+Verification of final revision artifact: actual Chromium/Playwright set_content execution (direct file navigation was blocked in this environment); all 69 unique routes at 1440px and 360px, light and dark (276 route/width/theme checks), zero observed document-level horizontal overflow and JavaScript page errors. With a dark system color-scheme preference, measured light body/workspace rgb(243,244,246) and dark rgb(23,27,32), with matching computed theme and text colors; verified light→dark→light through both selectors and synchronized values. Exercised responsive navigation and simulated form submit. Inspected desktop dashboard and corrected desktop mobile-menu visibility and incidental main-focus outline. Production backend, accessibility, exact font availability, actual browser extension behavior and deployment remain unqualified. No production code, release or deployment modified.
+
+Options:
+- A — Approve traditional revision 3 as the full-page design baseline, subject to all previously approved requirements. No synthetic data or example operations become approved runtime defaults or functionality.
+- B — Require further revision within Q-062, with owner feedback.
+- C — Reject traditional revision 3, preserving previously approved branding and functional requirements.
+
+No option is preselected. Q-062 remains decision 5 of the maximum ten remaining after Q-057. Design revision is not an additional substantive owner decision. No implementation is authorized. Commit and verify explicit visual approval before proceeding to Q-063; five owner decisions maximum after Q-062, including final approval.
