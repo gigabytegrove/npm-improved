@@ -20,6 +20,7 @@ type Backend struct {
 	Backup             bool
 	MaxFails           *int
 	FailTimeoutSeconds int
+	healthExcluded     bool // derived effective state; never an operator setting
 }
 type Pool struct {
 	Algorithm string
@@ -141,6 +142,9 @@ func pool(p Pool) ([]string, error) {
 		if b.FailTimeoutSeconds != 0 {
 			a += fmt.Sprintf(" fail_timeout=%ds", b.FailTimeoutSeconds)
 		}
+		if b.healthExcluded {
+			a += " down"
+		}
 		result = append(result, a)
 	}
 	if primary == 0 {
@@ -198,8 +202,9 @@ func validateRuntime(r Runtime) error {
 }
 
 // Render compiles the complete development HTTP configuration. It accepts no raw directives.
-// Frontend TLS, HTTPS upstream policy, access lists, custom pages, streams and active probes
-// are not implemented by this compiler yet. No UI/API exposes this partial model.
+// Frontend TLS, HTTPS upstream policy, access lists, custom pages, and streams
+// are not implemented by this compiler yet, except for derived HTTP pool exclusion.
+// No UI/API exposes this partial model.
 func Render(r Runtime, c Config, rev string) ([]byte, error) {
 	if e := validateRuntime(r); e != nil {
 		return nil, e
@@ -277,7 +282,18 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		} else {
 			servers.WriteString("  proxy_set_header Upgrade \"\"; proxy_set_header Connection \"\";\n")
 		}
-		fmt.Fprintf(&servers, "  location / { proxy_pass http://%s; }\n", id)
+		allExcluded := true
+		for _, member := range p.Pool.Backends {
+			if !member.healthExcluded {
+				allExcluded = false
+				break
+			}
+		}
+		if allExcluded {
+			servers.WriteString("  location / { return 503; }\n")
+		} else {
+			fmt.Fprintf(&servers, "  location / { proxy_pass http://%s; }\n", id)
+		}
 		for _, l := range p.Locations {
 			a, _ := address(l.Backend)
 			if l.ReplacePrefix != nil {
