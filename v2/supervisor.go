@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/gigabytegrove/npm-improved/v2/routing"
 )
 
 type service struct {
@@ -16,6 +19,8 @@ type service struct {
 	args                  []string
 	pid, failures, starts int
 	started, next         time.Time
+	recovery              chan error
+	recoveryFailed        bool
 }
 type status struct {
 	State  string `json:"state"`
@@ -50,6 +55,11 @@ func supervise(adminArgs, nginxArgs []string, path string) error {
 			state := "backoff"
 			if s.pid != 0 {
 				state = "running"
+				if s.recovery != nil {
+					state = "recovering"
+				} else if s.recoveryFailed {
+					state = "recovery_required"
+				}
 			}
 			m[s.name] = status{state, s.starts}
 		}
@@ -86,7 +96,24 @@ func supervise(adminArgs, nginxArgs []string, path string) error {
 					log.Printf("%s exited: %v", s.name, st)
 					_ = syscall.Kill(-pid, syscall.SIGKILL)
 					s.pid = 0
+					s.recovery = nil
+					s.recoveryFailed = false
 					s.failed(now)
+				}
+			}
+		}
+		for _, s := range services {
+			if s.recovery != nil {
+				select {
+				case err := <-s.recovery:
+					s.recovery = nil
+					s.recoveryFailed = err != nil
+					if err != nil {
+						log.Printf("nginx startup recovery unverified: %v", err)
+					} else {
+						log.Print("nginx startup recovery verified")
+					}
+				default:
 				}
 			}
 		}
@@ -108,13 +135,32 @@ func supervise(adminArgs, nginxArgs []string, path string) error {
 				if s.pid != 0 || now.Before(s.next) {
 					continue
 				}
+				var pending *routing.StartupRecovery
+				if s.name == "nginx" && len(s.args) >= 3 && s.args[1] == "-c" {
+					var err error
+					pending, err = routing.PrepareStartup(context.Background(), s.args[0], s.args[2], 3*time.Second)
+					if err != nil {
+						log.Printf("nginx startup recovery blocked: %v", err)
+						s.failed(time.Now())
+						continue
+					}
+				}
 				p, e := os.StartProcess(s.args[0], s.args, &os.ProcAttr{Env: os.Environ(), Files: []*os.File{os.Stdin, os.Stdout, os.Stderr}, Sys: &syscall.SysProcAttr{Setpgid: true}})
 				if e != nil {
+					if pending != nil {
+						pending.Abort()
+					}
 					log.Printf("%s start failed: %v", s.name, e)
 					s.failed(now)
 					continue
 				}
 				s.pid = p.Pid
+				s.recoveryFailed = false
+				if pending != nil {
+					result := make(chan error, 1)
+					s.recovery = result
+					go func(pending *routing.StartupRecovery, pid int) { result <- pending.Confirm(context.Background(), pid) }(pending, p.Pid)
+				}
 				_ = p.Release()
 				s.started = now
 				s.starts++

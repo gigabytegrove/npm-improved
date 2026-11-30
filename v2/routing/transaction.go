@@ -89,6 +89,9 @@ func (e Engine) lock() (func(), error) {
 	if !filepath.IsAbs(e.Nginx) || e.Timeout <= 0 {
 		return nil, fmt.Errorf("invalid engine settings")
 	}
+	return e.lockRoot()
+}
+func (e Engine) lockRoot() (func(), error) {
 	s, err := os.Lstat(e.Runtime.Root)
 	if err != nil {
 		return nil, err

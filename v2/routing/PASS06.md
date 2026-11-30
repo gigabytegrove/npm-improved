@@ -1,0 +1,16 @@
+# Engineering pass 06 — startup recovery integrated into supervision
+
+PRX-004–006 and DEP-058–062 partial. Development-only, no production release.
+
+The supervisor now prepares recovery before starting the managed NGINX process. It validates the durable rollback configuration, atomically restores it, holds the existing transaction lock across startup, checks the actual new master PID and live private revision socket, and clears the journal only after verified activation. A corrupt journal blocks NGINX startup, not the independent Admin HTTPS listener. Failure preserves recovery material and bounded restart backoff. Recovery status distinguishes recovering and recovery_required from running. Startup also checks stale revision sockets left by forced termination: never remove regular files, symlinks, live listeners, or ambiguous sockets. The lock and recovery remain local to the existing process architecture; no new container or dependency.
+
+Actual executed verification, Linux/amd64, Go 1.23.2, NGINX 1.26.3:
+- Restored exact prior transaction.go, supervisor.go and main.go from repository; verified original Git blob hashes.
+- Initial supervisor fault test found stale Unix socket preventing restart. Corrected and reran successfully.
+- go build -o /tmp/npmi-pass05-bin . ; python tests/startup_recovery.py /tmp/npmi-pass05-bin : four scenarios passed (corrupt journal blocks NGINX but independent HTTPS Admin responds; automatic retry after restoring a valid journal; real SIGKILL during interrupted activation restores known-good traffic; ordinary managed crash restarts by removing confirmed stale socket).
+- go test -race -count=3 -v ./... : nine test groups passed three times (27 executions) for the local source subset, including all previous frontend TLS/upstream tests, startup validation/locking and socket safety.
+- go vet ./... and go build ./... passed for the subset.
+- The local subset included actual main.go, supervisor.go, transaction.go, startup code and previous upstream/transport compiler and tests. Existing health package, older routing transaction tests and root main_test.go were not restored/rerun in this environment; do not describe as full-branch regression.
+- Exact tested Git blobs: routing/transaction.go 10b24cb4afd8897cf7478e1d7bfaf21710553a72; routing/startup.go c85512b0d5b22064f754ac476c5771f45a9ac318; routing/startup_test.go 97889e33a9cbb86dabf0a559f7d4109d0ae12ee0; supervisor.go 59206b4fcb3113cf353fbad95c3e1ec1a5c1cc42; tests/startup_recovery.py 00cbecd85a22fb2352b237dda6f38b75546fd5ad.
+
+Outstanding: full database-coordinated startup/recovery, real power-loss and process identity race tests, production least-privilege and PID 1 container qualification, full regression, startup preflight latency on constrained hardware, authenticated recovery workflow. The 3-second recovery budget is an internal development parameter, not a final approved release setting. No scope changes or new dependencies; GOV-004 applies. No 1.x changes, GitHub Actions or deployment.
