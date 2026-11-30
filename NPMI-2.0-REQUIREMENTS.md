@@ -3207,3 +3207,35 @@ Options:
 - C — Reject traditional revision 3, preserving previously approved branding and functional requirements.
 
 No option is preselected. Q-062 remains decision 5 of the maximum ten remaining after Q-057. Design revision is not an additional substantive owner decision. No implementation is authorized. Commit and verify explicit visual approval before proceeding to Q-063; five owner decisions maximum after Q-062, including final approval.
+
+#### Owner's verbatim answer — traditional revision 3 requires workflow changes
+
+> Q-062 — My decision: Require further revision within Q-062
+> Additional binding requirements: I'm only not rejecting this because I like some aspects of this template, but not all. Where are the modals? Where is the simple setup that allows user friendly management, and then the "advanced" toggle to allow more advanced setup.
+
+Status: REVISION REQUIRED; Q-062 remains OPEN. The owner has indicated partial preference for aspects of revision 3, not approved its visual baseline or specified which aspects are final. Preserve the traditional template as the working proposal while correcting management workflows; do not interpret partial preference as complete approval.
+
+| ID | Binding requirement | Acceptance evidence |
+| --- | --- | --- |
+| UI-008 | Ordinary add/edit management workflows MUST use practical modal dialogs where appropriate, retaining the originating management page rather than requiring navigation through dedicated full-page editors for every routine action. Dialogs MUST provide clear headings, accessible focus/keyboard handling, usable responsive layout and explicit Save and Apply/cancel controls where applicable. Preserve required validation, failure visibility, deliberate destructive-operation confirmations and existing authorization/elevation boundaries. Do not dismiss a dialog before a requested activation succeeds or silently discard user input on failed validation. | Exercise actual routine create/edit workflows, modal opening/closing, focus return, Escape, mobile layout, validation and failed activation with retained values; verify actual backend authorization and independently required confirmations. |
+| UI-009 | Ordinary configuration MUST present a user-friendly simple setup first, with an explicit Advanced toggle to reveal applicable additional options rather than overwhelm the user with all possible settings. Preserve every approved capability; revealing/hiding advanced controls MUST NOT silently reset their values, remove existing advanced configuration, bypass necessary validation or conceal security-critical requirements. Use applicable conditional fields for choices that require additional configuration. The exact simple/advanced field grouping remains part of the design proposal until approved. | Create and edit representative services with basic settings alone, reveal advanced options, change and hide/reopen them, verify values and actual effective configuration, exercise existing advanced configuration and actionable validation. Qualify guided first-run setup and applicable conditional settings. |
+
+#### Modal workflow revision 4 — PROPOSED; Q-062 remains OPEN
+
+Review artifact: NPMi-2.0-Q062-modal-workflows.html
+SHA-256: f61c69c27557c2892aa73e4c93ce05ba8e4b732091515894d8a1f4867e6e2bf4
+Size: 196205 bytes.
+The exact artifact is supplied in the conversation, not committed as production code.
+
+Targeted revision of traditional revision 3: retain existing logo asset, palette, typography, page structure, grouped navigation and light/dark behavior. Preserve all 69 review routes. Introduce conventional native dialog presentation for 18 existing editor/review routes: proxy add/edit, redirect, 404, stream, access list, certificate issue/import, HTTP block review, pairing, promotion, firewall exception, user edit, TOTP enrollment, backup creation, restore, update review and administrator verification. Each has a direct review route with a relevant background page. Modal dimensions (760px maximum desktop width, 6px radius, viewport-constrained scroll region) are proposed, not binding owner-specified values. Retain standalone login and initial setup and full-page settings where appropriate. No new product capability, frontend dependency or backend implementation is authorized.
+
+Proxy simple mode presents domain, scheme, forward destination, Access Lists (unordered removable selections consistent with PRX-082), WebSocket/enabled controls and certificate/Force SSL. The explicit Advanced toggle exposes optional upstream pools/checks, locations, traffic protection, upstream TLS and detailed connection/NGINX fields. Stream and redirect/404 forms separate ordinary and optional settings. General settings display ordinary preferences and management trusted CIDRs before advanced deployment/listener settings; database connection fields appear for a selected external engine and certificate DNS-provider fields appear for DNS-01. First-run setup retains explicit trusted-network selection and does not force two-factor enrollment. Sample values and proposed field grouping are design material only; the preview does not establish new production defaults or implement a complete permission/validation/state matrix. Existing mandatory security constraints remain binding.
+
+Verification of exact final artifact: Chromium/Playwright set_content; 69 routes at 1440px and 360px in light and dark, 276 route/width/theme checks, including 18 modal routes, with no observed document-level or modal outer-width overflow or JavaScript page errors. Exercised modal opening from Proxy Hosts, basic field entry, Advanced expansion/collapse and retained directive value, simulated valid submit with dialog remaining open, Escape and focus return to the add link, DNS-01 conditional fields, external database conditional fields, both theme controls, multi-selection/removal of access-list tags and expanded advanced mobile dialog width/scroll-region checks. Inspected desktop basic modal screenshot before final access-list layout adjustment. Mock Save and Apply does not perform real validation, persistence or activation; the actual user's browser, all individual field combinations, complete accessibility compliance, complete CRUD and recovery behavior and production backend remain unqualified. No production code, release, deployment or data has been changed.
+
+Options:
+- A — Approve modal workflow revision 4 as the visual direction and page organization, subject to full implementation of all binding requirements; examples and simulated operations do not approve runtime defaults or demonstrate real functionality.
+- B — Require further revision within Q-062, with owner feedback.
+- C — Reject modal workflow revision 4, preserving all prior binding requirements.
+
+No option preselected. No claim that the owner has approved the earlier traditional template in full. Q-062 remains decision 5 of the maximum ten after Q-057; design revisions are within this decision. Five substantive decisions maximum after Q-062, including consolidated approval. No application implementation is authorized.
