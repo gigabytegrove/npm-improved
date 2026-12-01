@@ -72,6 +72,9 @@ func (s *Store) CommitActivation(ctx context.Context, expected int64, prior [32]
 	return err
 }
 func (s *Store) commitActivation(ctx context.Context, expected int64, prior *[32]byte, payload []byte) (int64, error) {
+	return s.commitActivationChecked(ctx, expected, prior, payload, nil)
+}
+func (s *Store) commitActivationChecked(ctx context.Context, expected int64, prior *[32]byte, payload []byte, authorize func(context.Context, *sql.Tx) error) (int64, error) {
 	if expected < 0 || expected == math.MaxInt64 || len(payload) < 1 || len(payload) > 16<<20 {
 		return 0, errors.New("invalid revision or snapshot size")
 	}
@@ -80,6 +83,11 @@ func (s *Store) commitActivation(ctx context.Context, expected int64, prior *[32
 		return 0, err
 	}
 	defer tx.Rollback()
+	if authorize != nil {
+		if err = authorize(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
 	current, err := activationSnapshot(ctx, tx)
 	if err != nil {
 		return 0, err

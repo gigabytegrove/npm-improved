@@ -256,6 +256,16 @@ func (e Engine) SaveCoordinated(ctx context.Context, store ActivationStore, expe
 	if err = e.validateActivationCandidate(ctx, next); err != nil {
 		return zero, err
 	}
+	// The operator adapter rechecks persistent authorization after validation.
+	// Internal recovery and fixture stores do not require an operator session.
+	if authorizer, ok := store.(interface{ VerifyActivationAuthorization(context.Context) error }); ok {
+		authCtx, stop := context.WithTimeout(ctx, e.Timeout)
+		err = authorizer.VerifyActivationAuthorization(authCtx)
+		stop()
+		if err != nil {
+			return zero, err
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return zero, err
 	}
@@ -291,7 +301,7 @@ func (e Engine) SaveCoordinated(ctx context.Context, store ActivationStore, expe
 		if commitErr == nil {
 			return zero, errors.New("database commit not confirmed; prior configuration restored")
 		}
-		return zero, errors.New("database commit failed; prior configuration restored")
+		return zero, fmt.Errorf("database commit failed; prior configuration restored: %w", commitErr)
 	}
 	return result, nil
 }

@@ -130,6 +130,7 @@ func (g *Guard) Require(method string, action Action, next http.Handler) (http.H
 				return
 			}
 		}
-		next.ServeHTTP(w, req)
+		ctx := context.WithValue(req.Context(), requestIdentityKey{}, requestIdentity{account: account, session: session, action: action})
+		next.ServeHTTP(w, req.WithContext(ctx))
 	}), nil
 }

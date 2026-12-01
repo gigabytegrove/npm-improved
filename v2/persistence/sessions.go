@@ -44,21 +44,18 @@ func hash32(s string) ([32]byte, error) {
 // verification and insertion causes the conditional insert to fail closed.
 func (s *Store) IssueSession(ctx context.Context, a identity.Account, now time.Time, idle, absolute time.Duration) (identity.Session, string, string, error) {
 	fail := func(e error) (identity.Session, string, string, error) { return identity.Session{}, "", "", e }
-	if a.NodeID != s.node {
+	if s == nil || a.NodeID != s.node {
 		return fail(identity.ErrDenied)
 	}
 	v, token, csrf, e := identity.NewSession(a, now, idle, absolute)
 	if e != nil {
 		return fail(e)
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.activationTx(ctx)
 	if e != nil {
 		return fail(e)
 	}
 	defer tx.Rollback()
-	if e = s.check(ctx, tx); e != nil {
-		return fail(e)
-	}
 	res, e := tx.ExecContext(ctx, insertSession, hex.EncodeToString(v.TokenHash[:]), hex.EncodeToString(v.CSRFHash[:]), v.Issued.UnixNano(), v.LastSeen.UnixNano(), v.IdleUntil.UnixNano(), v.Expires.UnixNano(), "", int64(0), a.ID, a.Epoch, string(a.Role))
 	if e != nil {
 		return fail(e)
@@ -142,14 +139,11 @@ func (s *Store) RevokeSession(ctx context.Context, token string) error {
 	if e != nil {
 		return e
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.activationTx(ctx)
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	if e = s.check(ctx, tx); e != nil {
-		return e
-	}
 	if _, e = tx.ExecContext(ctx, deleteSession, hash); e != nil {
 		return e
 	}
@@ -162,14 +156,11 @@ func (s *Store) PruneSessions(ctx context.Context, now time.Time, limit int) (in
 	if limit < 1 || limit > 1000 {
 		return 0, errors.New("invalid session cleanup batch")
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.activationTx(ctx)
 	if e != nil {
 		return 0, e
 	}
 	defer tx.Rollback()
-	if e = s.check(ctx, tx); e != nil {
-		return 0, e
-	}
 	n := now.UnixNano()
 	rows, e := tx.QueryContext(ctx, pruneSelect, n, n, limit)
 	if e != nil {
