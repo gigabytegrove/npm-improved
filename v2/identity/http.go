@@ -14,11 +14,18 @@ type SessionReader interface {
 	LoadSession(context.Context, string, time.Time) (Account, Session, error)
 }
 
+// SessionRenewer persists activity after successful authorization.
+type SessionRenewer interface {
+	TouchSession(context.Context, Account, Session, time.Time, time.Duration) error
+}
+
 type Guard struct {
-	reader       SessionReader
-	origin, host string
-	secure       bool
-	now          func() time.Time
+	reader         SessionReader
+	origin, host   string
+	secure         bool
+	now            func() time.Time
+	renewer        SessionRenewer
+	idle, interval time.Duration
 }
 
 // NewGuard binds the management origin, not a forwarded client header.
@@ -29,6 +36,21 @@ func NewGuard(reader SessionReader, origin string, allowHTTP bool) (*Guard, erro
 		return nil, errors.New("invalid management origin")
 	}
 	return &Guard{reader: reader, origin: origin, host: u.Host, secure: u.Scheme == "https", now: time.Now}, nil
+}
+
+// WithIdleRenewal returns an independently configured guard. The same reader
+// must implement persistence; an absent renewer cannot silently enable renewal.
+// Durations are explicit configuration, not new product defaults.
+func (g *Guard) WithIdleRenewal(idle, interval time.Duration) (*Guard, error) {
+	r, ok := g.reader.(SessionRenewer)
+	if !ok || interval <= 0 || idle <= interval {
+		return nil, errors.New("invalid persistent session renewal configuration")
+	}
+	copy := *g
+	copy.renewer = r
+	copy.idle = idle
+	copy.interval = interval
+	return &copy, nil
 }
 func (g *Guard) Cookie(token string, expires time.Time) (*http.Cookie, error) {
 	if _, e := digestToken(token); e != nil || !expires.After(g.now()) {
@@ -101,6 +123,12 @@ func (g *Guard) Require(method string, action Action, next http.Handler) (http.H
 		if e = Authorize(account, session, action, now); e != nil {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
+		}
+		if g.renewer != nil && now.Sub(session.LastSeen) >= g.interval {
+			if e = g.renewer.TouchSession(req.Context(), account, session, now, g.idle); e != nil {
+				http.Error(w, "Authentication unavailable", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		next.ServeHTTP(w, req)
 	}), nil

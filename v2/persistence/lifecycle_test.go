@@ -54,6 +54,9 @@ with tempfile.TemporaryDirectory() as d:
   c.execute(q['owner'],('node',version));c.execute(q['config'],(b'original',));c.execute(q['admin'],('a','admin',b'verifier'))
  c=connect('fresh')
  assert c.execute(q['empty']).fetchone()==(0,)
+ c.execute('CREATE TABLE sqliteX (id INTEGER)');assert c.execute(q['empty']).fetchone()==(1,)
+ c.execute('DROP TABLE sqliteX');c.commit()
+ assert c.execute(q['empty']).fetchone()==(0,)
  c.execute('BEGIN')
  try:
   for sql in q['ddl']:c.execute(sql)

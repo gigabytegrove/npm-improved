@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const sqliteEmpty = `SELECT COUNT(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'`
+const sqliteEmpty = `SELECT COUNT(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'`
 const insertOwner = `INSERT INTO npmi_owner (singleton,node_id,schema_version) VALUES (1,?,?)`
 const insertInitialConfig = `INSERT INTO npmi_config (singleton,revision,payload) VALUES (1,0,?)`
 const insertInitialAdmin = `INSERT INTO npmi_accounts (account_id,username,role,enabled,credential_epoch,password_verifier) VALUES (?,?,'administrator',1,1,?)`
