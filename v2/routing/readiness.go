@@ -43,6 +43,9 @@ func ProbeActive(ctx context.Context, conf string, pid int) error {
 	if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
 		return fmt.Errorf("invalid managed runtime directory")
 	}
+	if err = e.noActivationIntent(); err != nil {
+		return err
+	}
 	if _, err = os.Lstat(e.path("rollback.conf")); !os.IsNotExist(err) {
 		return fmt.Errorf("pending or inaccessible rollback state")
 	}
@@ -81,6 +84,9 @@ func ProbeActive(ctx context.Context, conf string, pid int) error {
 	latest, err := readRevision(conf)
 	if err != nil || latest != rev {
 		return fmt.Errorf("managed configuration changed during readiness check")
+	}
+	if err = e.noActivationIntent(); err != nil {
+		return err
 	}
 	if _, err = os.Lstat(e.path("rollback.conf")); !os.IsNotExist(err) {
 		return fmt.Errorf("pending or inaccessible rollback state")

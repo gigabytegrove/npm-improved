@@ -107,33 +107,8 @@ func (s *Store) Read(ctx context.Context) (Snapshot, error) {
 	return v, nil
 }
 
-// CompareAndSwap is only a durable SQL primitive. Do not call it directly from
-// an administrative save until database/NGINX activation coordination exists.
+// CompareAndSwap remains a low-level primitive sharing the activation fence.
+// Operator mutations must use coordinated routing activation.
 func (s *Store) CompareAndSwap(ctx context.Context, expected int64, payload []byte) (int64, error) {
-	if expected < 0 || expected == int64(^uint64(0)>>1) || len(payload) == 0 || len(payload) > 16<<20 {
-		return 0, errors.New("invalid revision or snapshot size")
-	}
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return 0, e
-	}
-	defer tx.Rollback()
-	if e = s.check(ctx, tx); e != nil {
-		return 0, e
-	}
-	res, e := tx.ExecContext(ctx, "UPDATE npmi_config SET revision = ?, payload = ? WHERE singleton = 1 AND revision = ?", expected+1, payload, expected)
-	if e != nil {
-		return 0, e
-	}
-	n, e := res.RowsAffected()
-	if e != nil {
-		return 0, e
-	}
-	if n != 1 {
-		return 0, ErrConflict
-	}
-	if e = tx.Commit(); e != nil {
-		return 0, fmt.Errorf("database commit outcome requires reconciliation: %w", e)
-	}
-	return expected + 1, nil
+	return s.commitActivation(ctx, expected, nil, payload)
 }

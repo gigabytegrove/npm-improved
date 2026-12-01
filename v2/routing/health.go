@@ -102,6 +102,9 @@ func (e Engine) verifySnapshot(ctx context.Context, rev string, c Config) error 
 		return err
 	}
 	defer unlock()
+	if err = e.noActivationIntent(); err != nil {
+		return err
+	}
 	if _, err = os.Lstat(e.path("rollback.conf")); err == nil {
 		return errors.New("pending recovery required")
 	} else if !os.IsNotExist(err) {

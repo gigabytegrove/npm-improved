@@ -328,6 +328,9 @@ func (e Engine) Recover() error {
 		return err
 	}
 	defer unlock()
+	if err = e.noActivationIntent(); err != nil {
+		return err
+	}
 	old, err := readRegular(e.path("rollback.conf"))
 	if os.IsNotExist(err) {
 		return nil
@@ -347,6 +350,9 @@ func (e Engine) Save(ctx context.Context, expected string, c Config) (string, er
 		return "", err
 	}
 	defer unlock()
+	if err = e.noActivationIntent(); err != nil {
+		return "", err
+	}
 	if _, err = os.Lstat(e.path("rollback.conf")); err == nil {
 		return "", fmt.Errorf("pending recovery required")
 	} else if !os.IsNotExist(err) {
