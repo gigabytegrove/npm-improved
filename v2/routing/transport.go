@@ -1,129 +1,17 @@
 package routing
 
 import (
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// CertificateRef identifies material provisioned in the managed runtime tree.
-// The registry/import and renewal transactions must populate this tree; a path
-// supplied by a browser or an arbitrary NGINX directive is never accepted.
-type CertificateRef string
-
-var certificateID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
-
 func certPaths(r Runtime, ref CertificateRef, names []string) (string, string, error) {
-	if !certificateID.MatchString(string(ref)) {
-		return "", "", fmt.Errorf("invalid certificate reference")
-	}
-	dir := filepath.Join(r.Root, "certificates", string(ref))
-	cert, key := filepath.Join(dir, "chain.pem"), filepath.Join(dir, "key.pem")
-	// Reject symlinks in the managed certificate subtree and non-private keys.
-	for _, p := range []string{filepath.Join(r.Root, "certificates"), dir} {
-		st, err := os.Lstat(p)
-		if err != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 {
-			return "", "", fmt.Errorf("invalid managed certificate directory")
-		}
-	}
-	for _, p := range []string{cert, key} {
-		st, err := os.Lstat(p)
-		if err != nil || !st.Mode().IsRegular() || st.Size() > 2<<20 || st.Mode().Perm()&0022 != 0 || (p == key && st.Mode().Perm()&0077 != 0) {
-			return "", "", fmt.Errorf("invalid managed certificate material")
-		}
-	}
-	cb, err := os.ReadFile(cert)
-	if err != nil {
-		return "", "", err
-	}
-	kb, err := os.ReadFile(key)
-	if err != nil {
-		return "", "", err
-	}
-	if err = ValidateCertificate(cb, kb, names, time.Now()); err != nil {
-		return "", "", err
-	}
-	return cert, key, nil
-}
-
-// ValidateCertificate verifies the entire PEM chain parses, its leaf and key
-// correspond, supplied identities are covered and all certificates are current.
-// It intentionally does not assert public trust for imported private PKI.
-func ValidateCertificate(chain, key []byte, names []string, now time.Time) error {
-	if len(chain) == 0 || len(chain) > 2<<20 || len(key) == 0 || len(key) > 2<<20 {
-		return fmt.Errorf("invalid certificate material size")
-	}
-	rest := chain
-	var certs []*x509.Certificate
-	for len(strings.TrimSpace(string(rest))) > 0 {
-		if !strings.HasPrefix(strings.TrimSpace(string(rest)), "-----BEGIN CERTIFICATE-----") {
-			return fmt.Errorf("invalid certificate PEM")
-		}
-		block, tail := pem.Decode(rest)
-		if block == nil || block.Type != "CERTIFICATE" {
-			return fmt.Errorf("invalid certificate PEM")
-		}
-		rest = tail
-		c, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return fmt.Errorf("invalid certificate: %w", err)
-		}
-		if now.Before(c.NotBefore) || !now.Before(c.NotAfter) {
-			return fmt.Errorf("certificate outside validity period")
-		}
-		certs = append(certs, c)
-		if len(certs) > 16 {
-			return fmt.Errorf("too many certificates")
-		}
-	}
-	if len(certs) == 0 {
-		return fmt.Errorf("missing certificate")
-	}
-	if _, err := tls.X509KeyPair(chain, key); err != nil {
-		return fmt.Errorf("certificate/key mismatch or invalid key: %w", err)
-	}
-	for i := 1; i < len(certs); i++ {
-		if err := certs[i-1].CheckSignatureFrom(certs[i]); err != nil {
-			return fmt.Errorf("invalid certificate chain order or signature: %w", err)
-		}
-	}
-	leaf := certs[0]
-	if len(leaf.ExtKeyUsage) > 0 {
-		ok := false
-		for _, u := range leaf.ExtKeyUsage {
-			if u == x509.ExtKeyUsageServerAuth || u == x509.ExtKeyUsageAny {
-				ok = true
-			}
-		}
-		if !ok {
-			return fmt.Errorf("certificate not valid for server authentication")
-		}
-	}
-	for _, n := range names {
-		if strings.HasPrefix(n, "*.") {
-			ok := false
-			for _, v := range leaf.DNSNames {
-				if strings.EqualFold(v, n) {
-					ok = true
-				}
-			}
-			if !ok {
-				return fmt.Errorf("certificate does not cover wildcard %s", n)
-			}
-		} else if err := leaf.VerifyHostname(n); err != nil {
-			return fmt.Errorf("certificate does not cover %s", n)
-		}
-	}
-	return nil
+	cert, key, _, err := managedMaterial(r.Root, ref, names, time.Now())
+	return cert, key, err
 }
 
 // Stream supports native port-based TCP/UDP and explicit TCP TLS modes.

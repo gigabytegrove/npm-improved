@@ -5,7 +5,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -187,7 +186,7 @@ func bootstrap(c config) (tls.Certificate, error) {
 	}
 	return read()
 }
-func handler(c config, path string) http.Handler {
+func handler(c config, path string, tlsState ...*routing.AdminTLS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -217,18 +216,28 @@ func handler(c config, path string) http.Handler {
 		if !ready {
 			w.WriteHeader(503)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"admin": "responding", "nginx_process": map[string]any{"state": state.State, "starts": state.Starts}, "configuration": configuration, "traffic_health": "unverified"})
+		response := map[string]any{"admin": "responding", "nginx_process": map[string]any{"state": state.State, "starts": state.Starts}, "configuration": configuration, "traffic_health": "unverified"}
+		if len(tlsState) == 1 && tlsState[0] != nil {
+			response["admin_tls"] = tlsState[0].Info(time.Now())
+		} else if c.Transport == "http" {
+			response["admin_tls"] = map[string]string{"mode": "http", "state": "explicit_plaintext"}
+		}
+		_ = json.NewEncoder(w).Encode(response)
 	})
 }
 func admin(c config, path string) error {
 	s := &http.Server{Addr: c.Addr, Handler: handler(c, path), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	if c.Transport == "https" {
-		cert, e := bootstrap(c)
+		manager, e := routing.OpenAdminTLS(c.Data, filepath.Dir(c.Conf), func() (tls.Certificate, error) {
+			return bootstrap(c)
+		}, time.Now())
 		if e != nil {
 			return e
 		}
-		s.TLSConfig.Certificates = []tls.Certificate{cert}
-		log.Printf("Admin bootstrap certificate SHA256: %x", sha256.Sum256(cert.Certificate[0]))
+		s.TLSConfig.GetCertificate = manager.GetCertificate
+		s.Handler = handler(c, path, manager)
+		info := manager.Info(time.Now())
+		log.Printf("Admin %s certificate SHA256: %s", info.Mode, info.Fingerprint)
 	} else {
 		log.Print("WARNING: explicitly selected plaintext Admin HTTP")
 	}
