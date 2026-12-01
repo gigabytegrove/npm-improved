@@ -3297,3 +3297,19 @@ Select pinned maintained versions after checking upstream advisories, the resolv
 Preliminary advisory review (not a completed dependency audit): Lego CVE-2026-40611/GHSA-qqx8-2xmm-jrv8 is high severity, patched in v4.34.0 on the v4 line; review current maintained major and all subsequent advisories before pinning. MySQL driver upstream releases include security fixes; review exact release and disable unnecessary local-file capabilities. SQLite core CVEs must be checked independently of the Go wrapper, including optional extensions. Go crypto and its resolved dependencies require current vulnerability review. CGO SQLite requires matching C toolchains; end users receive prebuilt images and do not compile source. References: https://github.com/go-acme/lego/security/advisories/GHSA-qqx8-2xmm-jrv8 ; https://github.com/go-sql-driver/mysql/releases ; https://sqlite.org/cves.html ; https://github.com/mattn/go-sqlite3 ; https://pkg.go.dev/golang.org/x/crypto/argon2 ; https://pkg.go.dev/vuln/ .
 
 No exact dependency version, toolchain, transitive graph or native target has been qualified by this approval record. Implementation can proceed with conforming selections; any proposed deviation or necessary dependency substitution requires explicit owner approval beforehand.
+
+
+## GOV-006 — Substantial cumulative engineering passes (2026-12-01)
+
+Owner's verbatim instruction:
+> this last pass is the exact type of energy I want locked in for every single pass. Consistent, substantial work on every single pass.
+
+Status: APPROVED, mandatory engineering process. Pass 14 (e446c81c2d1b7d61bf3cf3666dd426428457d712) is the reference for the expected engineering effort, integrated implementation, real qualification and verified repository delivery, not a restriction to its particular subsystem.
+
+- Each pass MUST prioritize substantial working implementation across related outstanding requirements, with functional integration rather than disconnected packages or documentation-only progress.
+- Carry unresolved work from prior passes into the current pass. Address discovered defects and rerun affected tests within that pass wherever practical. An isolated success or a blocker affecting one subsystem is not by itself a reason to conclude the entire pass.
+- Use the maximum practical execution budget available for productive engineering. No artificial minimum elapsed time, invented execution duration, or guarantee of a platform execution window.
+- Prioritize workstreams below the owner's 70% minimum, then advance toward 90%, without treating estimated percentages as verified acceptance or waiving full release qualification.
+- Execute broad regression and real integration tests wherever possible, verify exact changed sources and remote commit identity, and explicitly distinguish executed evidence from inspection, missing environment capability and outstanding qualification.
+- Preserve existing GOV-004 and GOV-005, the approved design, all feature requirements, the single-container architecture and the prohibition on GitHub Actions. Unaffected conforming work continues while a genuine deviation decision or environmental blocker remains unresolved.
+- Administrative acknowledgment, requirements logging and access checks do not count as engineering passes. No release or production deployment is authorized by this process instruction alone.
