@@ -18,6 +18,8 @@ import (
 type HealthBinding struct {
 	ID                   string
 	Proxy, Backend       int
+	Kind                 HealthKind
+	Stream, Route        int
 	Path                 string
 	Interval, Timeout    time.Duration
 	Failures, Recoveries int
@@ -127,27 +129,16 @@ func NewHealthSession(ctx context.Context, e Engine, operatorRev, effectiveRev s
 		return nil, nil, errors.New("invalid health session")
 	}
 	s := &HealthSession{engine: e, operatorRevision: operatorRev, effectiveRevision: effectiveRev, config: cloneConfig(c), bindings: make(map[string]HealthBinding, len(bindings))}
-	seen := make(map[[2]int]bool)
+	seen := make(map[healthKey]bool)
 	targets := make([]health.Target, 0, len(bindings))
-	for _, p := range s.config.Proxies {
-		for _, b := range p.Pool.Backends {
-			if b.healthExcluded {
-				return nil, nil, errors.New("operator snapshot contains derived health state")
-			}
-		}
+	if err := rejectDerivedHealth(s.config); err != nil {
+		return nil, nil, err
 	}
 	for _, b := range bindings {
-		if b.ID == "" || b.Proxy < 0 || b.Proxy >= len(s.config.Proxies) {
-			return nil, nil, errors.New("invalid health binding")
+		pool, proxy, key, err := boundPool(&s.config, b)
+		if err != nil {
+			return nil, nil, err
 		}
-		p := &s.config.Proxies[b.Proxy]
-		if p.Upstream.Scheme == "https" {
-			return nil, nil, errors.New("HTTPS health policy integration is not yet qualified")
-		}
-		if p.Disabled || b.Backend < 0 || b.Backend >= len(p.Pool.Backends) {
-			return nil, nil, errors.New("invalid or disabled health backend")
-		}
-		key := [2]int{b.Proxy, b.Backend}
 		if seen[key] {
 			return nil, nil, errors.New("duplicate backend health binding")
 		}
@@ -156,16 +147,23 @@ func NewHealthSession(ctx context.Context, e Engine, operatorRev, effectiveRev s
 			return nil, nil, errors.New("duplicate health ID")
 		}
 		s.bindings[b.ID] = b
-		member := &p.Pool.Backends[b.Backend]
+		member := &pool.Backends[b.Backend]
 		state := health.Eligible
+		if member.Disabled {
+			state = health.Excluded
+		}
 		if excluded[b.ID] {
-			if len(p.Pool.Backends) < 2 {
-				return nil, nil, errors.New("single backend has no pool exclusion policy in this adapter")
+			if len(pool.Backends) < 2 || member.Disabled {
+				return nil, nil, errors.New("invalid derived exclusion for single or disabled backend")
 			}
 			member.healthExcluded = true
 			state = health.Excluded
 		}
-		targets = append(targets, health.Target{ID: b.ID, Protocol: "http", Address: member.Address, Port: member.Port, Path: b.Path, Interval: b.Interval, Timeout: b.Timeout, Failures: b.Failures, Recoveries: b.Recoveries, ManageEligibility: len(p.Pool.Backends) > 1, Effective: state})
+		target := health.Target{ID: b.ID, Address: member.Address, Port: member.Port, Path: b.Path, Interval: b.Interval, Timeout: b.Timeout, Failures: b.Failures, Recoveries: b.Recoveries, Disabled: member.Disabled, ManageEligibility: len(pool.Backends) > 1 && !member.Disabled, Effective: state}
+		if err = configureProbe(&target, proxy); err != nil {
+			return nil, nil, err
+		}
+		targets = append(targets, target)
 	}
 	for id, value := range excluded {
 		if _, ok := s.bindings[id]; value && !ok {
@@ -195,11 +193,15 @@ func (s *HealthSession) apply(ctx context.Context, operatorRev string, changes [
 	seen := make(map[string]bool, len(changes))
 	for _, c := range changes {
 		b, ok := s.bindings[c.ID]
-		if !ok || seen[c.ID] || len(next.Proxies[b.Proxy].Pool.Backends) < 2 || (c.Eligibility != health.Excluded && c.Eligibility != health.Eligible) {
+		if !ok || seen[c.ID] || (c.Eligibility != health.Excluded && c.Eligibility != health.Eligible) {
 			return health.Uncertain, errors.New("invalid health transition")
 		}
+		p, _, _, err := boundPool(&next, b)
+		if err != nil || len(p.Backends) < 2 || p.Backends[b.Backend].Disabled {
+			return health.Uncertain, errors.New("invalid pool health transition")
+		}
 		seen[c.ID] = true
-		next.Proxies[b.Proxy].Pool.Backends[b.Backend].healthExcluded = c.Eligibility == health.Excluded
+		p.Backends[b.Backend].healthExcluded = c.Eligibility == health.Excluded
 	}
 	rev, err := s.engine.Save(ctx, s.effectiveRevision, next)
 	if err != nil {

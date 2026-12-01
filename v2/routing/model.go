@@ -18,6 +18,7 @@ type Backend struct {
 	Port               int
 	Weight             int
 	Backup             bool
+	Disabled           bool
 	MaxFails           *int
 	FailTimeoutSeconds int
 	healthExcluded     bool // derived effective state; never an operator setting
@@ -160,7 +161,7 @@ func pool(p Pool) ([]string, error) {
 		if b.FailTimeoutSeconds != 0 {
 			a += fmt.Sprintf(" fail_timeout=%ds", b.FailTimeoutSeconds)
 		}
-		if b.healthExcluded {
+		if b.healthExcluded || b.Disabled {
 			a += " down"
 		}
 		result = append(result, a)
@@ -346,7 +347,7 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 			if _, e = address(l.Backend); e != nil {
 				return nil, e
 			}
-			if l.Backend.Weight != 0 || l.Backend.Backup || l.Backend.MaxFails != nil || l.Backend.FailTimeoutSeconds != 0 {
+			if l.Backend.Weight != 0 || l.Backend.Backup || l.Backend.Disabled || l.Backend.MaxFails != nil || l.Backend.FailTimeoutSeconds != 0 {
 				return nil, fmt.Errorf("custom location requires a single plain backend")
 			}
 			if _, _, e = upstreamDirectives(locationSettings(p.Upstream, l), []Backend{l.Backend}, p.WebSocket); e != nil {
@@ -388,7 +389,7 @@ func Render(r Runtime, c Config, rev string) ([]byte, error) {
 		upstreams.WriteString(" }\n")
 		allExcluded := true
 		for _, member := range p.Pool.Backends {
-			if !member.healthExcluded {
+			if !member.healthExcluded && !member.Disabled {
 				allExcluded = false
 				break
 			}

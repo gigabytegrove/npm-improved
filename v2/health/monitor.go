@@ -41,6 +41,8 @@ type Target struct {
 	Failures, Recoveries        int
 	Disabled, ManageEligibility bool
 	Effective                   Eligibility // caller's verified effective routing state
+	Host                        string
+	TLS                         TLSOptions
 }
 type Status struct {
 	ID                                        string
@@ -71,6 +73,7 @@ type entry struct {
 	target Target
 	status Status
 	next   time.Time
+	tls    *tls.Config
 }
 type Monitor struct {
 	mu             sync.Mutex
@@ -124,7 +127,7 @@ func validate(t Target) error {
 	if t.Effective != Eligible && t.Effective != Excluded && t.Effective != Unverified {
 		return errors.New("effective routing state required")
 	}
-	return nil
+	return validateHTTPPolicy(t)
 }
 
 // Replace atomically installs a configuration snapshot. Previously observed
@@ -148,12 +151,16 @@ func (m *Monitor) Replace(revision string, targets []Target) error {
 				return errors.New("disabled target reported eligible")
 			}
 		}
-		next[t.ID] = &entry{target: t, status: s}
+		prepared, err := prepareTLS(t)
+		if err != nil {
+			return fmt.Errorf("target %q: %w", t.ID, err)
+		}
+		next[t.ID] = &entry{target: t, status: s, tls: prepared}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, n := range next {
-		if old := m.entries[id]; old != nil && old.target == n.target && old.status.Eligibility == n.target.Effective {
+		if old := m.entries[id]; old != nil && old.target == n.target && n.target.TLS.Mode != "verify" && old.status.Eligibility == n.target.Effective {
 			n.status = old.status
 			n.next = old.next
 		}
@@ -180,6 +187,13 @@ func (m *Monitor) Snapshot(now time.Time) map[string]Status {
 	return out
 }
 func probe(ctx context.Context, t Target) error {
+	prepared, err := prepareTLS(t)
+	if err != nil {
+		return err
+	}
+	return probePrepared(ctx, t, prepared)
+}
+func probePrepared(ctx context.Context, t Target, prepared *tls.Config) error {
 	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer cancel()
 	addr := net.JoinHostPort(t.Address, strconv.Itoa(t.Port))
@@ -190,13 +204,31 @@ func probe(ctx context.Context, t Target) error {
 		}
 		return c.Close()
 	}
-	// No environment proxy, redirect following, insecure TLS or body buffering.
-	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	// No environment proxy, redirect following or body buffering. TLS policy is explicit.
+	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10, TLSClientConfig: prepared.Clone()}
+	if t.TLS.Mode != "" && !t.TLS.SNI {
+		// net/http otherwise fills an empty TLS ServerName from the URL host.
+		tr.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			raw, err := (&net.Dialer{}).DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			conn := tls.Client(raw, prepared.Clone())
+			if err = conn.HandshakeContext(ctx); err != nil {
+				_ = raw.Close()
+				return nil, err
+			}
+			return conn, nil
+		}
+	}
 	defer tr.CloseIdleConnections()
 	client := http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, e := http.NewRequestWithContext(ctx, "GET", t.Protocol+"://"+addr+t.Path, nil)
 	if e != nil {
 		return e
+	}
+	if t.Host != "" {
+		req.Host = probeHost(t.Host)
 	}
 	resp, e := client.Do(req)
 	if e != nil {
@@ -227,17 +259,21 @@ func (m *Monitor) Tick(ctx context.Context) error {
 	m.mu.Lock()
 	gen, rev := m.generation, m.revision
 	now := time.Now()
-	due := make([]Target, 0)
+	type job struct {
+		target Target
+		tls    *tls.Config
+	}
+	due := make([]job, 0)
 	for _, e := range m.entries {
 		if !e.target.Disabled && !now.Before(e.next) {
-			due = append(due, e.target)
+			due = append(due, job{target: e.target, tls: e.tls})
 		}
 	}
 	m.mu.Unlock()
 	if len(due) == 0 {
 		return nil
 	}
-	jobs := make(chan Target, len(due))
+	jobs := make(chan job, len(due))
 	results := make(chan result, len(due))
 	for _, t := range due {
 		jobs <- t
@@ -248,11 +284,12 @@ func (m *Monitor) Tick(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for t := range jobs {
+			for j := range jobs {
+				t := j.target
 				if ctx.Err() != nil {
 					return
 				}
-				err := probe(ctx, t)
+				err := probePrepared(ctx, t, j.tls)
 				results <- result{t.ID, time.Now(), err}
 			}
 		}()

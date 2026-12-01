@@ -99,6 +99,19 @@ func renderStreams(r Runtime, streams []Stream) (string, error) {
 				return "", err
 			}
 			fragment.WriteString(p)
+			if s.TCP && s.UDP {
+				// TCP observations must never change UDP's passive routing.
+				udp := s.Pool
+				udp.Backends = append([]Backend(nil), udp.Backends...)
+				for j := range udp.Backends {
+					udp.Backends[j].healthExcluded = false
+				}
+				p, err := streamPool(udp, id+"_udp")
+				if err != nil {
+					return "", err
+				}
+				fragment.WriteString(p)
+			}
 		} else {
 			var mapping strings.Builder
 			target = "$" + id + "_target"
@@ -182,7 +195,11 @@ func renderStreams(r Runtime, streams []Stream) (string, error) {
 			if s.SessionSeconds > 0 {
 				fmt.Fprintf(&servers, "proxy_timeout %ds; ", s.SessionSeconds)
 			}
-			fmt.Fprintf(&servers, "proxy_pass %s; }\n", target)
+			destination := target
+			if !tcp && s.TCP {
+				destination = id + "_udp"
+			}
+			fmt.Fprintf(&servers, "proxy_pass %s; }\n", destination)
 		}
 	}
 	if count == 0 {
