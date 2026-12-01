@@ -16,7 +16,7 @@ const (
 	MySQL   Dialect = "mysql"
 	MariaDB Dialect = "mariadb"
 )
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 var ErrOwnership = errors.New("database belongs to another node")
 var ErrConflict = errors.New("stale configuration revision")
@@ -39,12 +39,12 @@ func DDL(d Dialect) ([]string, error) {
 		num = "BIGINT"
 		suffix = " ENGINE=InnoDB"
 	}
-	return []string{
+	return append([]string{
 		"CREATE TABLE npmi_owner (singleton INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1), node_id VARCHAR(64) NOT NULL, schema_version INTEGER NOT NULL)" + suffix,
 		"CREATE TABLE npmi_config (singleton INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1), revision " + num + " NOT NULL CHECK (revision >= 0), payload " + blob + " NOT NULL)" + suffix,
 		"CREATE TABLE npmi_accounts (account_id VARCHAR(64) NOT NULL PRIMARY KEY, username VARCHAR(128) NOT NULL UNIQUE, role VARCHAR(16) NOT NULL CHECK (role IN ('administrator','operator','viewer')), enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), credential_epoch " + num + " NOT NULL CHECK (credential_epoch > 0), password_verifier " + blob + " NOT NULL)" + suffix,
 		"CREATE TABLE npmi_sessions (token_hash CHAR(64) NOT NULL PRIMARY KEY, account_id VARCHAR(64) NOT NULL, credential_epoch " + num + " NOT NULL, csrf_hash CHAR(64) NOT NULL, issued_at " + num + " NOT NULL, last_seen " + num + " NOT NULL, idle_until " + num + " NOT NULL, expires_at " + num + " NOT NULL, elevation_scope VARCHAR(32) NOT NULL, elevated_until " + num + " NOT NULL, FOREIGN KEY (account_id) REFERENCES npmi_accounts(account_id) ON DELETE CASCADE)" + suffix,
-	}, nil
+	}, factorDDL(blob, num, suffix)...), nil
 }
 
 type Store struct {

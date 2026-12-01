@@ -11,7 +11,7 @@ import (
 func TestDDL(t *testing.T) {
 	for _, d := range []Dialect{SQLite, MySQL, MariaDB} {
 		v, e := DDL(d)
-		if e != nil || len(v) != 4 {
+		if e != nil || len(v) != 7 {
 			t.Fatal(d, e)
 		}
 		for _, q := range v {
@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as d:
  p=pathlib.Path(d)/'npmi.sqlite'
  c=sqlite3.connect(p);c.execute('PRAGMA foreign_keys=ON')
  for q in json.load(sys.stdin): c.execute(q)
- c.execute("INSERT INTO npmi_owner VALUES (1,'node-a',1)")
+ c.execute("INSERT INTO npmi_owner VALUES (1,'node-a',2)")
  c.execute("INSERT INTO npmi_config VALUES (1,0,?)",(b'original',))
  c.execute("INSERT INTO npmi_accounts VALUES ('a','user','administrator',1,1,?)",(b'test-verifier',))
  c.execute("INSERT INTO npmi_sessions VALUES (?,?,?,?,?,?,?,?,?,?)",('1'*64,'a',1,'2'*64,1,1,10,20,'',0));c.commit()
