@@ -16,6 +16,8 @@ import sys
 import tempfile
 import time
 
+from service_categories import exercise_services, stream_module
+
 
 def require(condition, message):
     if not condition:
@@ -57,7 +59,8 @@ def main(binary):
                    NPMI_NGINX_BIN=nginx, NPMI_DATABASE_NODE="qualification-node",
                    NPMI_INITIAL_ADMIN="qualification-admin", NPMI_ADMIN_ADDR=f"127.0.0.1:{admin_port}",
                    NPMI_ADMIN_TRANSPORT="https", NPMI_ADMIN_ORIGIN=origin,
-                   NPMI_HTTP_BIND="127.0.0.1", NPMI_HTTP_PORT=str(traffic_port))
+                   NPMI_HTTP_BIND="127.0.0.1", NPMI_HTTP_PORT=str(traffic_port),
+                   NPMI_STREAM_MODULE=stream_module(nginx))
         subprocess.run([binary, "setup-test-node"], input=password.encode(), env=env,
                        check=True, timeout=60, stdout=subprocess.DEVNULL)
         require(not (root / ".setup-incomplete").exists(), "Incomplete setup marker remains")
@@ -167,6 +170,7 @@ def main(binary):
                 status, result = admin("DELETE", f"{api}/{host_id}", {"revision": 2, "confirm_id": host_id})
                 require(status == 200 and result["revision"] == 3, "Delete/activate failed")
                 wait_for(lambda: traffic()[1] != "https://next.example/", "removed redirect no longer serves old destination")
+                final_revision, category_audit = exercise_services(admin, wait_for, traffic_port, 3)
                 old_cookies = dict(cookies)
                 require(admin("POST", "/api/v2/auth/logout", {})[0] == 204, "Logout failed")
                 cookies.update(old_cookies)
@@ -174,9 +178,9 @@ def main(binary):
                 stop(process)
                 process = None
                 with sqlite3.connect(f"file:{dbfile}?mode=ro", uri=True) as db:
-                    require(db.execute("SELECT revision FROM npmi_config").fetchone() == (3,), "Incorrect durable revision")
+                    require(db.execute("SELECT revision FROM npmi_config").fetchone() == (final_revision,), "Incorrect durable revision")
                     audit = db.execute("SELECT action,config_revision,outcome FROM npmi_audit ORDER BY config_revision").fetchall()
-                    require(audit == [("redirect.create", 1, "committed"), ("redirect.update", 2, "committed"), ("redirect.delete", 3, "committed")], "Audit/config divergence")
+                    require(audit == [("redirect.create", 1, "committed"), ("redirect.update", 2, "committed"), ("redirect.delete", 3, "committed")] + category_audit, "Audit/config divergence")
                     require(db.execute("SELECT COUNT(*) FROM npmi_sessions").fetchone() == (0,), "Revoked session retained")
                 require(not (root / "runtime/activation.intent").exists(), "Recovery intent remains")
                 require(not (root / "runtime/rollback.conf").exists(), "Rollback remains")
@@ -188,7 +192,7 @@ def main(binary):
                 raise
             finally:
                 stop(process)
-    print("PASS: fresh setup, real password login, CSRF, CRUD, live traffic, restart, audit and logout")
+    print("PASS: fresh setup, real password login, CSRF, all routing categories, live HTTP/TCP/UDP traffic, restart, audit and logout")
 
 
 if __name__ == "__main__":

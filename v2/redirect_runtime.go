@@ -58,7 +58,7 @@ func configureRedirectRuntime(c config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newRedirectAPI(guard, redirectService{engine: routing.Engine{Runtime: runtime, Nginx: c.Nginx, Timeout: databaseRecoveryTimeout}, open: c.database.openStore})
+	return newManagedServiceMux(guard, routing.Engine{Runtime: runtime, Nginx: c.Nginx, Timeout: databaseRecoveryTimeout}, c.database.openStore)
 }
 
 // trafficRuntime is shared by setup and the actual operator service.

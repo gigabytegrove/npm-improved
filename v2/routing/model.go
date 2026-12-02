@@ -35,6 +35,7 @@ type Location struct {
 	TLS           *UpstreamTLS
 }
 type Proxy struct {
+	ID              string `json:"ID,omitempty"`
 	Names           []string
 	Disabled        bool
 	Pool            Pool
@@ -59,6 +60,7 @@ type Redirect struct {
 	ErrorPages   map[int]string
 }
 type Dead struct {
+	ID         string `json:"ID,omitempty"`
 	Names      []string
 	Disabled   bool
 	ErrorPages map[int]string

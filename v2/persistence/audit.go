@@ -36,6 +36,18 @@ type serviceAudit struct {
 // from an HTTP body safe: callers must derive the candidate by changing just
 // the named redirection record and enforce explicit deletion confirmation.
 func (s *Store) AuthorizeRedirectActivation(a identity.Account, v identity.Session, action, resource string) (*ServiceActivation, error) {
+	return s.AuthorizeRoutingActivation(a, v, "redirect", action, resource)
+}
+
+// AuthorizeRoutingActivation is limited to the implemented native routing
+// categories; callers must derive a single-resource candidate and enforce
+// explicit confirmation. No privileged system or secret action is granted.
+func (s *Store) AuthorizeRoutingActivation(a identity.Account, v identity.Session, kind, action, resource string) (*ServiceActivation, error) {
+	switch kind {
+	case "redirect", "proxy", "stream", "dead_host":
+	default:
+		return nil, identity.ErrDenied
+	}
 	if !auditResourceID.MatchString(resource) || (action != "create" && action != "update" && action != "delete") {
 		return nil, identity.ErrDenied
 	}
@@ -47,7 +59,7 @@ func (s *Store) AuthorizeRedirectActivation(a identity.Account, v identity.Sessi
 	if _, err = rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	adapter.audit = &serviceAudit{id: hex.EncodeToString(id[:]), kind: "redirect", resource: resource, action: "redirect." + action}
+	adapter.audit = &serviceAudit{id: hex.EncodeToString(id[:]), kind: kind, resource: resource, action: kind + "." + action}
 	return adapter, nil
 }
 

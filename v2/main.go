@@ -204,7 +204,7 @@ func handler(c config, path string, tlsState ...*routing.AdminTLS) http.Handler 
 				c.authAPI.ServeHTTP(w, r)
 				return
 			}
-			if c.redirectAPI != nil && (r.URL.Path == redirectAPIPath || strings.HasPrefix(r.URL.Path, redirectAPIPath+"/")) {
+			if c.redirectAPI != nil && managedServicePath(r.URL.Path) {
 				c.redirectAPI.ServeHTTP(w, r)
 				return
 			}

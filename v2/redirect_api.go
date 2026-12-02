@@ -40,13 +40,13 @@ func redirectError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, identity.ErrDenied), errors.Is(err, identity.ErrElevation):
 		code, message = http.StatusForbidden, "authorization_denied"
-	case errors.Is(err, routing.ErrRedirectInput), errors.Is(err, routing.ErrRedirectConfirmation):
+	case errors.Is(err, routing.ErrRedirectInput), errors.Is(err, routing.ErrRedirectConfirmation), errors.Is(err, routing.ErrResourceInput), errors.Is(err, routing.ErrResourceConfirmation):
 		code, message = http.StatusBadRequest, "invalid_request_or_confirmation"
-	case errors.Is(err, routing.ErrRedirectNotFound):
+	case errors.Is(err, routing.ErrRedirectNotFound), errors.Is(err, routing.ErrResourceNotFound):
 		code, message = http.StatusNotFound, "host_not_found"
 	case errors.Is(err, routing.ErrActivationPending), errors.Is(err, routing.ErrActivationDatabase), errors.Is(err, persistence.ErrUninitialized), errors.Is(err, persistence.ErrOwnership):
 		code, message = http.StatusServiceUnavailable, "database_or_activation_unavailable"
-	case errors.Is(err, routing.ErrActivationConflict), errors.Is(err, routing.ErrRedirectIdentity), errors.Is(err, persistence.ErrConflict):
+	case errors.Is(err, routing.ErrActivationConflict), errors.Is(err, routing.ErrRedirectIdentity), errors.Is(err, routing.ErrResourceIdentity), errors.Is(err, persistence.ErrConflict):
 		code, message = http.StatusConflict, "revision_or_identity_conflict"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		code, message = http.StatusServiceUnavailable, "operation_not_verified"

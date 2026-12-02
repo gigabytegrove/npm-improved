@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 umask 077
 unset PYTHONOPTIMIZE GOOS GOARCH GOARM GOAMD64 GO386 GOPPC64 GOWASM
+export PYTHONDONTWRITEBYTECODE=1
 export GOTOOLCHAIN=go1.27.4 GOWORK=off GOFLAGS=-mod=readonly CGO_ENABLED=1
 export GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
 export GOPRIVATE= GONOPROXY=none GONOSUMDB=none GOINSECURE=

@@ -19,6 +19,7 @@ func certPaths(r Runtime, ref CertificateRef, names []string) (string, string, e
 // SNI uses exact hostname mappings and an optional explicitly configured fallback.
 // Missing/unknown SNI without fallback fails closed, not to an arbitrary backend.
 type Stream struct {
+	ID                                string `json:"ID,omitempty"`
 	Bind                              netip.Addr
 	Port                              int
 	TCP, UDP, Disabled, ProxyProtocol bool
