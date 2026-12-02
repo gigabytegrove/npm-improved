@@ -12,7 +12,7 @@ import (
 // reconcilePending uses the normal transaction lock only when an intent
 // exists. Idle polling must not touch the database, reload NGINX, or contend
 // with ordinary saves. A concurrent save may finish before the lock is taken.
-func (e Engine) reconcilePending(ctx context.Context, store ActivationStore) (bool, error) {
+func (e Engine) reconcilePending(ctx context.Context, store ActivationReader) (bool, error) {
 	st, err := os.Lstat(e.Runtime.Root)
 	if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
 		return true, errors.New("invalid managed runtime directory")
@@ -22,7 +22,7 @@ func (e Engine) reconcilePending(ctx context.Context, store ActivationStore) (bo
 	} else if err != nil {
 		return true, err
 	}
-	unlock, err := e.lock()
+	unlock, err := e.lockRoot()
 	if err != nil {
 		return true, err
 	}
@@ -39,12 +39,13 @@ func (e Engine) reconcilePending(ctx context.Context, store ActivationStore) (bo
 }
 
 // RunActivationRecovery is an internal Admin-lifecycle operation. Pass the
-// node's unrestricted recovery store, not an operator session. The caller
-// owns cancellation and must provide a prompt, nonblocking report callback.
+// node's fenced decision reader, not an operator session. The caller owns
+// cancellation and must provide a prompt, nonblocking report callback.
+// Recovery operates on the durable journal, not the current listener settings.
 // No replay of a database write occurs, and a clean journal incurs no reload.
-func (e Engine) RunActivationRecovery(ctx context.Context, store ActivationStore, interval time.Duration, report func(RecoveryState)) error {
-	if store == nil || !activationNodeOK(store.ActivationNode()) || validateRuntime(e.Runtime) != nil || !filepath.IsAbs(e.Nginx) || e.Timeout <= 0 || e.Timeout > time.Duration(math.MaxInt64/8) {
-		return errors.New("invalid activation recovery engine or store")
+func (e Engine) RunActivationRecovery(ctx context.Context, store ActivationReader, interval time.Duration, report func(RecoveryState)) error {
+	if store == nil || !activationNodeOK(store.ActivationNode()) || !filepath.IsAbs(e.Runtime.Root) || filepath.Clean(e.Runtime.Root) != e.Runtime.Root || !filepath.IsAbs(e.Nginx) || e.Timeout <= 0 || e.Timeout > time.Duration(math.MaxInt64/8) {
+		return errors.New("invalid activation recovery engine or reader")
 	}
 	return runActivationRecovery(ctx, interval, 8*e.Timeout, func(attempt context.Context) RecoveryState {
 		pending, err := e.reconcilePending(attempt, store)

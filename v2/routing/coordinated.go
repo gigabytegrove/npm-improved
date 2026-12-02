@@ -23,12 +23,17 @@ var ErrActivationPending = errors.New("database/traffic activation requires reco
 var ErrActivationDatabase = errors.New("configuration database unavailable or commit unverified")
 var ErrActivationConflict = errors.New("configuration database or effective revision changed")
 
-// ActivationStore is the internal node-local database boundary. Both methods
-// must serialize through the same DB writer fence; a read after an uncertain
-// commit must wait for that transaction's resolution.
-type ActivationStore interface {
+// ActivationReader is the node-local fenced decision boundary. A read after
+// an uncertain commit must wait for that transaction's resolution.
+type ActivationReader interface {
 	ActivationNode() string
 	ReadActivation(context.Context) (int64, []byte, error)
+}
+
+// ActivationStore adds mutation to the fenced decision boundary. Recovery
+// receives only an ActivationReader and never needs a commit capability.
+type ActivationStore interface {
+	ActivationReader
 	CommitActivation(context.Context, int64, [32]byte, []byte) error
 }
 type ActivationResult struct {
@@ -330,7 +335,7 @@ func (e Engine) SaveCoordinated(ctx context.Context, store ActivationStore, expe
 // RecoverCoordinated never retries a database commit. The supervisor may
 // restore rollback.conf without the DB; this separate durable intent remains
 // until a fenced read determines the authoritative generation.
-func (e Engine) RecoverCoordinated(ctx context.Context, store ActivationStore) (ActivationResult, error) {
+func (e Engine) RecoverCoordinated(ctx context.Context, store ActivationReader) (ActivationResult, error) {
 	var zero ActivationResult
 	if store == nil || !activationNodeOK(store.ActivationNode()) {
 		return zero, errors.New("invalid activation store")
@@ -346,7 +351,7 @@ func (e Engine) RecoverCoordinated(ctx context.Context, store ActivationStore) (
 	}
 	return e.reconcileActivation(ctx, store, a, false)
 }
-func (e Engine) reconcileActivation(ctx context.Context, store ActivationStore, a activationIntent, activatedHere bool) (ActivationResult, error) {
+func (e Engine) reconcileActivation(ctx context.Context, store ActivationReader, a activationIntent, activatedHere bool) (ActivationResult, error) {
 	var zero ActivationResult
 	if err := a.validate(); err != nil {
 		return zero, errors.Join(ErrActivationPending, err)
