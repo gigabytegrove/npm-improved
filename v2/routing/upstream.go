@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -242,7 +243,7 @@ func cloneUpstream(s UpstreamSettings) UpstreamSettings {
 		v := *s.ResponseBuffering
 		s.ResponseBuffering = &v
 	}
-	s.RequestHeaders = append([]Header(nil), s.RequestHeaders...)
-	s.ResponseHeaders = append([]Header(nil), s.ResponseHeaders...)
+	s.RequestHeaders = slices.Clone(s.RequestHeaders)
+	s.ResponseHeaders = slices.Clone(s.ResponseHeaders)
 	return s
 }

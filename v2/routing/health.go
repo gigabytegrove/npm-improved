@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,16 +26,16 @@ type HealthBinding struct {
 	Failures, Recoveries int
 }
 
-// HealthSession is a development-stage adapter for the existing file transaction
-// engine. It does not persist the operator snapshot or replace the future DB
-// coordination layer. Creating a new session after an operator edit is required.
+// HealthSession binds derived traffic state to an operator snapshot. A
+// successful coordinated operator save retires this session and returns a
+// verified replacement; old probe callbacks cannot mutate the new generation.
 type HealthSession struct {
 	mu                                  sync.Mutex
 	engine                              Engine
 	operatorRevision, effectiveRevision string
 	config                              Config
 	bindings                            map[string]HealthBinding
-	uncertain                           bool
+	uncertain, retired                  bool
 }
 
 func cloneConfig(c Config) Config {
@@ -43,20 +44,20 @@ func cloneConfig(c Config) Config {
 	out.Pages.Errors = maps.Clone(c.Pages.Errors)
 	out.AccessLists = maps.Clone(c.AccessLists)
 	for id, list := range out.AccessLists {
-		list.Allow = append([]string(nil), list.Allow...)
-		list.Deny = append([]string(nil), list.Deny...)
+		list.Allow = slices.Clone(list.Allow)
+		list.Deny = slices.Clone(list.Deny)
 		out.AccessLists[id] = list
 	}
 	out.Streams = cloneStreams(c.Streams)
-	out.Proxies = append([]Proxy(nil), c.Proxies...)
+	out.Proxies = slices.Clone(c.Proxies)
 	for i := range out.Proxies {
 		p := &out.Proxies[i]
 		p.Upstream = cloneUpstream(p.Upstream)
-		p.AccessLists = append([]string(nil), p.AccessLists...)
+		p.AccessLists = slices.Clone(p.AccessLists)
 		p.ErrorPages = maps.Clone(p.ErrorPages)
-		p.ForwardedSource.Trusted = append([]string(nil), p.ForwardedSource.Trusted...)
-		p.Names = append([]string(nil), p.Names...)
-		p.Pool.Backends = append([]Backend(nil), p.Pool.Backends...)
+		p.ForwardedSource.Trusted = slices.Clone(p.ForwardedSource.Trusted)
+		p.Names = slices.Clone(p.Names)
+		p.Pool.Backends = slices.Clone(p.Pool.Backends)
 		for j := range p.Pool.Backends {
 			b := &p.Pool.Backends[j]
 			if b.MaxFails != nil {
@@ -64,7 +65,7 @@ func cloneConfig(c Config) Config {
 				b.MaxFails = &n
 			}
 		}
-		p.Locations = append([]Location(nil), p.Locations...)
+		p.Locations = slices.Clone(p.Locations)
 		for j := range p.Locations {
 			l := &p.Locations[j]
 			if l.TLS != nil {
@@ -81,15 +82,15 @@ func cloneConfig(c Config) Config {
 			}
 		}
 	}
-	out.Redirects = append([]Redirect(nil), c.Redirects...)
+	out.Redirects = slices.Clone(c.Redirects)
 	for i := range out.Redirects {
-		out.Redirects[i].Names = append([]string(nil), c.Redirects[i].Names...)
-		out.Redirects[i].ErrorPages = maps.Clone(c.Redirects[i].ErrorPages)
+		out.Redirects[i].Names = slices.Clone(out.Redirects[i].Names)
+		out.Redirects[i].ErrorPages = maps.Clone(out.Redirects[i].ErrorPages)
 	}
-	out.DeadHosts = append([]Dead(nil), c.DeadHosts...)
+	out.DeadHosts = slices.Clone(c.DeadHosts)
 	for i := range out.DeadHosts {
-		out.DeadHosts[i].Names = append([]string(nil), c.DeadHosts[i].Names...)
-		out.DeadHosts[i].ErrorPages = maps.Clone(c.DeadHosts[i].ErrorPages)
+		out.DeadHosts[i].Names = slices.Clone(out.DeadHosts[i].Names)
+		out.DeadHosts[i].ErrorPages = maps.Clone(out.DeadHosts[i].ErrorPages)
 	}
 	return out
 }
@@ -128,6 +129,19 @@ func (e Engine) verifySnapshot(ctx context.Context, rev string, c Config) error 
 // caller supplies previously excluded members explicitly; no persisted health
 // state is inferred from a failed probe or an unchecked file.
 func NewHealthSession(ctx context.Context, e Engine, operatorRev, effectiveRev string, c Config, bindings []HealthBinding, excluded map[string]bool, workers, limit int) (*HealthSession, *health.Monitor, error) {
+	s, m, err := prepareHealthSession(e, operatorRev, effectiveRev, c, bindings, excluded, workers, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = e.verifySnapshot(ctx, effectiveRev, s.config); err != nil {
+		return nil, nil, err
+	}
+	return s, m, nil
+}
+
+// prepareHealthSession validates and prepares probe resources without touching
+// live traffic. Only a successful verified startup or Save may publish it.
+func prepareHealthSession(e Engine, operatorRev, effectiveRev string, c Config, bindings []HealthBinding, excluded map[string]bool, workers, limit int) (*HealthSession, *health.Monitor, error) {
 	if operatorRev == "" || len(bindings) > limit {
 		return nil, nil, errors.New("invalid health session")
 	}
@@ -151,19 +165,11 @@ func NewHealthSession(ctx context.Context, e Engine, operatorRev, effectiveRev s
 		}
 		s.bindings[b.ID] = b
 		member := &pool.Backends[b.Backend]
-		state := health.Eligible
-		if member.Disabled {
-			state = health.Excluded
-		}
 		if excluded[b.ID] {
-			if len(pool.Backends) < 2 || member.Disabled {
-				return nil, nil, errors.New("invalid derived exclusion for single or disabled backend")
-			}
 			member.healthExcluded = true
-			state = health.Excluded
 		}
-		target := health.Target{ID: b.ID, Address: member.Address, Port: member.Port, Path: b.Path, Interval: b.Interval, Timeout: b.Timeout, Failures: b.Failures, Recoveries: b.Recoveries, Disabled: member.Disabled, ManageEligibility: len(pool.Backends) > 1 && !member.Disabled, Effective: state}
-		if err = configureProbe(&target, proxy); err != nil {
+		target, err := targetForBinding(pool, proxy, b)
+		if err != nil {
 			return nil, nil, err
 		}
 		targets = append(targets, target)
@@ -180,16 +186,13 @@ func NewHealthSession(ctx context.Context, e Engine, operatorRev, effectiveRev s
 	if err = m.Replace(operatorRev, targets); err != nil {
 		return nil, nil, err
 	}
-	if err = e.verifySnapshot(ctx, effectiveRev, s.config); err != nil {
-		return nil, nil, err
-	}
 	return s, m, nil
 }
 
 func (s *HealthSession) apply(ctx context.Context, operatorRev string, changes []health.Change) (health.Outcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.uncertain || operatorRev != s.operatorRevision {
+	if s.uncertain || s.retired || operatorRev != s.operatorRevision {
 		return health.Uncertain, errors.New("health snapshot requires reconciliation")
 	}
 	next := cloneConfig(s.config)

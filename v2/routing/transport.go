@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,9 +218,9 @@ func streamModule(r Runtime, stream string) string {
 
 // cloneStreams preserves immutable snapshots across HTTP-health-driven saves.
 func cloneStreams(in []Stream) []Stream {
-	out := append([]Stream(nil), in...)
+	out := slices.Clone(in)
 	clonePool := func(p Pool) Pool {
-		p.Backends = append([]Backend(nil), p.Backends...)
+		p.Backends = slices.Clone(p.Backends)
 		for i := range p.Backends {
 			if p.Backends[i].MaxFails != nil {
 				v := *p.Backends[i].MaxFails
@@ -231,9 +232,9 @@ func cloneStreams(in []Stream) []Stream {
 	for i := range out {
 		s := &out[i]
 		s.Pool = clonePool(s.Pool)
-		s.SNI = append([]SNIRoute(nil), s.SNI...)
+		s.SNI = slices.Clone(s.SNI)
 		for j := range s.SNI {
-			s.SNI[j].Names = append([]string(nil), s.SNI[j].Names...)
+			s.SNI[j].Names = slices.Clone(s.SNI[j].Names)
 			s.SNI[j].Pool = clonePool(s.SNI[j].Pool)
 		}
 		if s.Fallback != nil {
