@@ -24,7 +24,7 @@ source_dir="$work/source"
 root="$work/data"
 mkdir -m 700 "$source_dir" "$root"
 # Archive tracked source only. Ignored/untracked files cannot enter the image.
-git archive "$commit" v2 | tar -xf - -C "$source_dir"
+git -C "$(git rev-parse --show-toplevel)" archive "$commit" v2 | tar -xf - -C "$source_dir"
 manifest="$source_dir/v2/compose.test.yaml"
 image="npmi-development:$project"
 resolve() {
