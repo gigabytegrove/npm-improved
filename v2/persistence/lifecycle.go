@@ -136,7 +136,7 @@ func MigrateSQLiteV1(ctx context.Context, db *sql.DB, node string) error {
 	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM npmi_config WHERE singleton=1").Scan(&count); err != nil || count != 1 {
 		return ErrUninitialized
 	}
-	for _, statement := range factorDDL("BLOB", "INTEGER", "") {
+	for _, statement := range append(factorDDL("BLOB", "INTEGER", ""), auditDDL("INTEGER", "")) {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}

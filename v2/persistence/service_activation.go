@@ -21,6 +21,7 @@ type ServiceActivation struct {
 	store   *Store
 	account identity.Account
 	session identity.Session
+	audit   *serviceAudit
 }
 
 func (s *Store) AuthorizeServiceActivation(a identity.Account, v identity.Session) (*ServiceActivation, error) {
@@ -85,7 +86,7 @@ func (s *ServiceActivation) VerifyActivationAuthorization(ctx context.Context) e
 // revision comparison and commit. No cached request role can commit a write
 // after a revocation, account change, or expiration has taken effect.
 func (s *ServiceActivation) CommitActivation(ctx context.Context, expected int64, prior [32]byte, payload []byte) error {
-	if s.ActivationNode() == "" {
+	if s.ActivationNode() == "" || s.audit != nil {
 		return identity.ErrDenied
 	}
 	_, err := s.store.commitActivationChecked(ctx, expected, &prior, payload, s.check)
@@ -102,6 +103,6 @@ func (s *ServiceActivation) ActivateAndCommit(ctx context.Context, expected int6
 	if _, ok := ctx.Deadline(); !ok {
 		return identity.ErrDenied
 	}
-	_, err := s.store.commitActivationWithActivation(ctx, expected, &prior, payload, s.check, activate)
+	_, err := s.store.commitActivationWithActivation(ctx, expected, &prior, payload, s.check, activate, s.recordAudit)
 	return err
 }

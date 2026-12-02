@@ -75,13 +75,13 @@ func (s *Store) commitActivation(ctx context.Context, expected int64, prior *[32
 	return s.commitActivationChecked(ctx, expected, prior, payload, nil)
 }
 func (s *Store) commitActivationChecked(ctx context.Context, expected int64, prior *[32]byte, payload []byte, authorize func(context.Context, *sql.Tx) error) (int64, error) {
-	return s.commitActivationWithActivation(ctx, expected, prior, payload, authorize, nil)
+	return s.commitActivationWithActivation(ctx, expected, prior, payload, authorize, nil, nil)
 }
 
 // commitActivationWithActivation holds the writer fence across the authorized
 // runtime callback. The callback must not perform another database operation
 // on this store. Its caller owns durable traffic journaling and reconciliation.
-func (s *Store) commitActivationWithActivation(ctx context.Context, expected int64, prior *[32]byte, payload []byte, authorize func(context.Context, *sql.Tx) error, activate func(context.Context) error) (int64, error) {
+func (s *Store) commitActivationWithActivation(ctx context.Context, expected int64, prior *[32]byte, payload []byte, authorize func(context.Context, *sql.Tx) error, activate func(context.Context) error, record func(context.Context, *sql.Tx, int64) error) (int64, error) {
 	if expected < 0 || expected == math.MaxInt64 || len(payload) < 1 || len(payload) > 16<<20 || (activate != nil && authorize == nil) {
 		return 0, errors.New("invalid revision, snapshot or activation authorization")
 	}
@@ -125,6 +125,11 @@ func (s *Store) commitActivationWithActivation(ctx context.Context, expected int
 	}
 	if n != 1 {
 		return 0, ErrConflict
+	}
+	if record != nil {
+		if err = record(ctx, tx, expected+1); err != nil {
+			return 0, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return 0, errors.New("database commit outcome requires reconciliation")

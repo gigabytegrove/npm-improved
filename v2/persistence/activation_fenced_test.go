@@ -17,12 +17,14 @@ import (
 // This driver exercises the real database/sql transaction boundary and exact
 // SQL dispatch. It is a test fixture, not a substitute for SQL engine tests.
 type activationOrderFixture struct {
-	events []string
-	checks int
-	deny   int
-	stale  bool
-	live   bool
-	fail   error
+	events    []string
+	checks    int
+	deny      int
+	stale     bool
+	live      bool
+	fail      error
+	auditFail bool
+	auditArgs []driver.Value
 }
 
 type activationOrderConnector struct{ f *activationOrderFixture }
@@ -52,7 +54,7 @@ func (f *activationOrderFixture) Rollback() error {
 	f.events = append(f.events, "rollback")
 	return nil
 }
-func (f *activationOrderFixture) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+func (f *activationOrderFixture) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	if !f.live {
 		return nil, errors.New("write outside transaction")
 	}
@@ -61,6 +63,14 @@ func (f *activationOrderFixture) ExecContext(_ context.Context, query string, _ 
 		f.events = append(f.events, "fence")
 	case activationWrite:
 		f.events = append(f.events, "write")
+	case insertServiceAudit:
+		f.events = append(f.events, "audit")
+		for _, arg := range args {
+			f.auditArgs = append(f.auditArgs, arg.Value)
+		}
+		if f.auditFail {
+			return nil, errors.New("injected audit write failure")
+		}
 	default:
 		return nil, errors.New("unexpected SQL write")
 	}

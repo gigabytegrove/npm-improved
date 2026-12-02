@@ -41,7 +41,7 @@ func TestSQLiteLifecycleTransactions(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	data, e := json.Marshal(map[string]any{"ddl": ddl, "factors": factorDDL("BLOB", "INTEGER", ""), "empty": sqliteEmpty, "owner": insertOwner, "config": insertInitialConfig, "admin": insertInitialAdmin, "lock": lockLegacyOwner, "advance": advanceLegacyVersion, "version": SchemaVersion})
+	data, e := json.Marshal(map[string]any{"ddl": ddl, "factors": append(factorDDL("BLOB", "INTEGER", ""), auditDDL("INTEGER", "")), "empty": sqliteEmpty, "owner": insertOwner, "config": insertInitialConfig, "admin": insertInitialAdmin, "lock": lockLegacyOwner, "advance": advanceLegacyVersion, "version": SchemaVersion})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as d:
  c.execute('BEGIN')
  try:
   for sql in q['ddl']:c.execute(sql)
-  seed(c,2)
+  seed(c,q['version'])
   c.execute(q['admin'],('a','duplicate',b'verifier'))
   raise AssertionError('duplicate account accepted')
  except sqlite3.IntegrityError:c.rollback()
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as d:
  seed(c,q['version']);c.commit();c.close()
  c=connect('fresh')
  assert c.execute(q['empty']).fetchone()[0]>0
- assert c.execute('SELECT node_id,schema_version FROM npmi_owner').fetchone()==('node',2)
+ assert c.execute('SELECT node_id,schema_version FROM npmi_owner').fetchone()==('node',q['version'])
  assert c.execute('SELECT revision,payload FROM npmi_config').fetchone()==(0,b'original')
  assert c.execute('SELECT role,enabled,credential_epoch,password_verifier FROM npmi_accounts').fetchone()==('administrator',1,1,b'verifier')
  assert c.execute('SELECT COUNT(*) FROM npmi_factor_policy').fetchone()==(0,)
@@ -95,14 +95,14 @@ with tempfile.TemporaryDirectory() as d:
  c.execute('BEGIN')
  assert c.execute(q['lock'],('node',)).rowcount==1
  for sql in q['factors']:c.execute(sql)
- assert c.execute(q['advance'],(2,'node')).rowcount==1
+ assert c.execute(q['advance'],(q['version'],'node')).rowcount==1
  c.commit();c.close()
  c=connect('legacy')
- assert c.execute('SELECT node_id,schema_version FROM npmi_owner').fetchone()==('node',2)
+ assert c.execute('SELECT node_id,schema_version FROM npmi_owner').fetchone()==('node',q['version'])
  assert c.execute('SELECT revision,payload FROM npmi_config').fetchone()==(17,b'original')
  assert c.execute('SELECT account_id,username,password_verifier FROM npmi_accounts').fetchone()==('a','admin',b'verifier')
  assert c.execute('SELECT token_hash FROM npmi_sessions').fetchone()==('1'*64,)
- for table in ('npmi_totp','npmi_recovery_codes','npmi_factor_policy'):assert c.execute('SELECT COUNT(*) FROM '+table).fetchone()==(0,)
+ for table in ('npmi_totp','npmi_recovery_codes','npmi_factor_policy','npmi_audit'):assert c.execute('SELECT COUNT(*) FROM '+table).fetchone()==(0,)
  assert c.execute(q['lock'],('node',)).rowcount==0
  c.rollback();c.close()
 `
