@@ -1,0 +1,45 @@
+# Isolated development test node, not a production deployment manifest.
+services:
+  npmi:
+    image: ${NPMI_TEST_IMAGE:?test image required}
+    pull_policy: never
+    build:
+      context: ${NPMI_TEST_SOURCE:?immutable source directory required}
+      dockerfile: Dockerfile.test
+      args:
+        GO_IMAGE: ${NPMI_TEST_GO_IMAGE:?resolved builder digest required}
+        RUNTIME_IMAGE: ${NPMI_TEST_RUNTIME_IMAGE:?resolved runtime digest required}
+        NGINX_VERSION: ${NPMI_TEST_NGINX_VERSION:?NGINX package pin required}
+        SOURCE_COMMIT: ${NPMI_TEST_COMMIT:?source commit required}
+    network_mode: host
+    environment:
+      NPMI_DATA_ROOT: /data
+      NPMI_NGINX_CONFIG: /data/runtime/active.conf
+      NPMI_NGINX_BIN: /usr/sbin/nginx
+      NPMI_STREAM_MODULE: /usr/lib/nginx/modules/ngx_stream_module.so
+      NPMI_DATABASE_NODE: ${NPMI_TEST_NODE:?unique node identity required}
+      NPMI_INITIAL_ADMIN: ${NPMI_TEST_ADMIN:?administrator name required}
+      NPMI_ADMIN_TRANSPORT: https
+      NPMI_ADMIN_ADDR: 127.0.0.1:18081
+      NPMI_ADMIN_ORIGIN: https://127.0.0.1:18081
+      NPMI_TRUSTED_NETWORKS: 127.0.0.1/32
+      NPMI_HTTP_BIND: 127.0.0.1
+      NPMI_HTTP_PORT: "18080"
+    volumes:
+      - type: bind
+        source: ${NPMI_TEST_ROOT:?dedicated private data directory required}
+        target: /data
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /run:mode=0755
+      - /var/lib/nginx:mode=0755
+      - /var/log/nginx:mode=0755
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID, KILL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    stop_grace_period: 20s
+    restart: "no"

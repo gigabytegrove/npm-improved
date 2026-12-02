@@ -1,0 +1,44 @@
+# Development qualification only. Base image digests are supplied by the local runner.
+ARG GO_IMAGE
+ARG RUNTIME_IMAGE
+FROM ${GO_IMAGE} AS qualify
+ARG NGINX_VERSION
+ARG BUILDPLATFORM
+ARG TARGETPLATFORM
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV CGO_ENABLED=1 GOTOOLCHAIN=local GOWORK=off GOFLAGS=-mod=readonly \
+    GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org \
+    GOPRIVATE="" GONOPROXY=none GONOSUMDB=none GOINSECURE="" PYTHONDONTWRITEBYTECODE=1
+RUN test "$BUILDPLATFORM" = "$TARGETPLATFORM" && \
+    printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && \
+    apt-get update && apt-get install -y --no-install-recommends \
+      "nginx=$NGINX_VERSION" "libnginx-mod-stream=$NGINX_VERSION" python3 procps ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+RUN go version && go mod download && go mod verify && go list -m -json all > /tmp/modules.json
+RUN set -eu; flags=(); case "$(go env GOARCH)" in \
+      amd64|arm64|ppc64le|s390x) flags=(-race);; arm) echo 'ARM: ordinary native tests';; *) exit 1;; esac; \
+    go test -tags sqlite_omit_load_extension "${flags[@]}" -count=1 -timeout=25m -json ./... | tee /tmp/tests.jsonl; \
+    python3 -c 'import json; rows=[json.loads(l) for l in open("/tmp/tests.jsonl")]; skipped=[r.get("Test") for r in rows if r.get("Action")=="skip" and r.get("Test")]; assert not skipped, skipped'; \
+    go vet -tags sqlite_omit_load_extension ./...; \
+    mkdir -p /out; go build -tags sqlite_omit_load_extension -trimpath -buildvcs=false -o /out/npmi .; \
+    go version -m /out/npmi; sha256sum /out/npmi
+RUN GOFLAGS= GOBIN=/tmp/tools go install golang.org/x/vuln/cmd/govulncheck@v1.10.0 && \
+    /tmp/tools/govulncheck -tags sqlite_omit_load_extension ./... && \
+    /tmp/tools/govulncheck -mode binary /out/npmi
+RUN set -eu; for test in tests/runtime.py tests/readiness_recovery.py tests/startup_recovery.py tests/test_node.py; do \
+      python3 "$test" /out/npmi; done
+FROM ${RUNTIME_IMAGE} AS runtime
+ARG NGINX_VERSION
+ARG SOURCE_COMMIT
+LABEL org.opencontainers.image.title="NPMi 2.0 isolated development test" \
+      org.opencontainers.image.revision="${SOURCE_COMMIT}" \
+      org.opencontainers.image.source="https://github.com/gigabytegrove/npm-improved"
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && \
+    apt-get update && apt-get install -y --no-install-recommends \
+      "nginx=$NGINX_VERSION" "libnginx-mod-stream=$NGINX_VERSION" ca-certificates && \
+    rm -rf /var/lib/apt/lists/* && mkdir -p /data /usr/local/share && chmod 700 /data && \
+    dpkg-query -W > /usr/local/share/npmi-test-packages.txt
+COPY --from=qualify /out/npmi /usr/local/bin/npmi
+ENTRYPOINT ["/usr/local/bin/npmi"]
