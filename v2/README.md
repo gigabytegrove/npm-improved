@@ -3,12 +3,12 @@
 Development-only independent Go runtime. Not a production image, installation, migration, or complete management UI. The parent directory holds 1.x reference files; none are imported by this module. Authoritative requirements: ../NPMI-2.0-REQUIREMENTS.md.
 
 ## Build and qualify locally
-Linux, Go toolchain, NGINX, Python 3.9+ and ps required for the local runtime test. No Go module dependencies beyond the standard library. Go 1.23.2 and NGINX 1.26.3 were available in the isolated test environment, not selected as production dependency pins.
+Linux, Go toolchain with CGO enabled, a C compiler, NGINX, Python 3.9+ and ps are required for development qualification. The approved SQLite driver is now pinned as a development dependency (see PASS15-17-ADMIN-DATABASE.md). Go 1.23.2 and NGINX 1.26.3 were available in the isolated test environment, not selected as production toolchain pins.
 
 From v2:
-    go test -race -count=1 -v ./...
-    go vet ./...
-    go build -o /tmp/npmi-pass01 .
+    CGO_ENABLED=1 go test -tags sqlite_omit_load_extension -race -count=1 -v ./...
+    CGO_ENABLED=1 go vet -tags sqlite_omit_load_extension ./...
+    CGO_ENABLED=1 go build -tags sqlite_omit_load_extension -o /tmp/npmi-pass01 .
     python3 tests/runtime.py /tmp/npmi-pass01
 
 The test supplies a disposable data root and NGINX configuration, uses ephemeral local ports, and trusts the exact bootstrap certificate. It does not change the system NGINX service.

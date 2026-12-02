@@ -25,12 +25,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gigabytegrove/npm-improved/v2/persistence"
 	"github.com/gigabytegrove/npm-improved/v2/routing"
 )
 
 type config struct {
 	Data, Addr, Transport, Nginx, Conf string
 	Trusted                            []netip.Prefix
+	DatabaseNode                       string
+	database                           *databaseRuntime
 }
 
 func env(k, d string) string {
@@ -40,7 +43,7 @@ func env(k, d string) string {
 	return d
 }
 func load() (config, error) {
-	c := config{Data: os.Getenv("NPMI_DATA_ROOT"), Addr: env("NPMI_ADMIN_ADDR", ":81"), Transport: env("NPMI_ADMIN_TRANSPORT", "https"), Nginx: env("NPMI_NGINX_BIN", "/usr/sbin/nginx"), Conf: os.Getenv("NPMI_NGINX_CONFIG")}
+	c := config{Data: os.Getenv("NPMI_DATA_ROOT"), Addr: env("NPMI_ADMIN_ADDR", ":81"), Transport: env("NPMI_ADMIN_TRANSPORT", "https"), Nginx: env("NPMI_NGINX_BIN", "/usr/sbin/nginx"), Conf: os.Getenv("NPMI_NGINX_CONFIG"), DatabaseNode: os.Getenv("NPMI_DATABASE_NODE")}
 	if !filepath.IsAbs(c.Data) || !filepath.IsAbs(c.Nginx) || !filepath.IsAbs(c.Conf) {
 		return c, errors.New("absolute data root, NGINX binary and config required")
 	}
@@ -212,11 +215,13 @@ func handler(c config, path string, tlsState ...*routing.AdminTLS) http.Handler 
 				configuration = "verified"
 			}
 		}
+		database := c.database.snapshot()
+		ready = ready && database.healthyForDiagnostic()
 		w.Header().Set("Content-Type", "application/json")
 		if !ready {
 			w.WriteHeader(503)
 		}
-		response := map[string]any{"admin": "responding", "nginx_process": map[string]any{"state": state.State, "starts": state.Starts}, "configuration": configuration, "traffic_health": "unverified"}
+		response := map[string]any{"admin": "responding", "nginx_process": map[string]any{"state": state.State, "starts": state.Starts}, "configuration": configuration, "traffic_health": "unverified", "database": database.Database, "activation_recovery": database.Recovery}
 		if len(tlsState) == 1 && tlsState[0] != nil {
 			response["admin_tls"] = tlsState[0].Info(time.Now())
 		} else if c.Transport == "http" {
@@ -226,16 +231,17 @@ func handler(c config, path string, tlsState ...*routing.AdminTLS) http.Handler 
 	})
 }
 func admin(c config, path string) error {
-	s := &http.Server{Addr: c.Addr, Handler: handler(c, path), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	s := &http.Server{Addr: c.Addr, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	var manager *routing.AdminTLS
 	if c.Transport == "https" {
-		manager, e := routing.OpenAdminTLS(c.Data, filepath.Dir(c.Conf), func() (tls.Certificate, error) {
+		var e error
+		manager, e = routing.OpenAdminTLS(c.Data, filepath.Dir(c.Conf), func() (tls.Certificate, error) {
 			return bootstrap(c)
 		}, time.Now())
 		if e != nil {
 			return e
 		}
 		s.TLSConfig.GetCertificate = manager.GetCertificate
-		s.Handler = handler(c, path, manager)
 		info := manager.Info(time.Now())
 		log.Printf("Admin %s certificate SHA256: %s", info.Mode, info.Fingerprint)
 	} else {
@@ -251,6 +257,13 @@ func admin(c config, path string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	c.database = startDatabaseRuntime(ctx, c.Data, c.Conf, c.Nginx, c.DatabaseNode, persistence.OpenSQLiteExistingPool)
+	defer func() {
+		if !c.database.stop(4 * time.Second) {
+			log.Print("database recovery shutdown exceeded budget; durable intent retained")
+		}
+	}()
+	s.Handler = handler(c, path, manager)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

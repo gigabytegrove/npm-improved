@@ -210,7 +210,7 @@ func workers(master process) ([]process, error) {
 			continue
 		}
 		p, err := proc(pid)
-		if os.IsNotExist(err) {
+		if processGone(err) {
 			continue
 		}
 		if err != nil {
@@ -238,7 +238,7 @@ func (e Engine) waitDrain(ctx context.Context, master process, old []process) er
 		draining := true
 		for _, w := range old {
 			p, err := proc(w.pid)
-			if os.IsNotExist(err) {
+			if processGone(err) {
 				continue
 			}
 			if err != nil {
