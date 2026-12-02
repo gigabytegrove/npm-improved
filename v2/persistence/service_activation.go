@@ -91,3 +91,17 @@ func (s *ServiceActivation) CommitActivation(ctx context.Context, expected int64
 	_, err := s.store.commitActivationChecked(ctx, expected, &prior, payload, s.check)
 	return err
 }
+
+// ActivateAndCommit serializes authorized NGINX activation with session and
+// account changes. The routing caller supplies a bounded operation context
+// independent of HTTP disconnect and a journaled, non-database callback.
+func (s *ServiceActivation) ActivateAndCommit(ctx context.Context, expected int64, prior [32]byte, payload []byte, activate func(context.Context) error) error {
+	if s.ActivationNode() == "" || activate == nil {
+		return identity.ErrDenied
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return identity.ErrDenied
+	}
+	_, err := s.store.commitActivationWithActivation(ctx, expected, &prior, payload, s.check, activate)
+	return err
+}

@@ -199,7 +199,7 @@ func (e Engine) validateActivationCandidate(ctx context.Context, b []byte) error
 // preserve eligible health state. No operator draft or second Apply exists.
 func (e Engine) SaveCoordinated(ctx context.Context, store ActivationStore, expectedDB int64, expectedEffective string, previous, candidate Config) (ActivationResult, error) {
 	var zero ActivationResult
-	if store == nil || !activationNodeOK(store.ActivationNode()) || expectedDB < 0 || expectedDB == math.MaxInt64 {
+	if store == nil || !activationNodeOK(store.ActivationNode()) || expectedDB < 0 || expectedDB == math.MaxInt64 || e.Timeout > math.MaxInt64/8 {
 		return zero, errors.New("invalid activation store or revision")
 	}
 	unlock, err := e.lock()
@@ -256,39 +256,60 @@ func (e Engine) SaveCoordinated(ctx context.Context, store ActivationStore, expe
 	if err = e.validateActivationCandidate(ctx, next); err != nil {
 		return zero, err
 	}
-	// The operator adapter rechecks persistent authorization after validation.
-	// Internal recovery and fixture stores do not require an operator session.
-	if authorizer, ok := store.(interface{ VerifyActivationAuthorization(context.Context) error }); ok {
-		authCtx, stop := context.WithTimeout(ctx, e.Timeout)
-		err = authorizer.VerifyActivationAuthorization(authCtx)
-		stop()
-		if err != nil {
-			return zero, err
+	fenced, useFence := store.(fencedActivationStore)
+	// The SQL operator adapter checks authorization inside the activation
+	// fence. Retain the existing preflight for internal legacy test adapters.
+	if !useFence {
+		if authorizer, ok := store.(interface{ VerifyActivationAuthorization(context.Context) error }); ok {
+			authCtx, stop := context.WithTimeout(ctx, e.Timeout)
+			err = authorizer.VerifyActivationAuthorization(authCtx)
+			stop()
+			if err != nil {
+				return zero, err
+			}
 		}
 	}
 	if err = ctx.Err(); err != nil {
 		return zero, err
 	}
 	a := activationIntent{header: activationHeader{Version: 1, Node: store.ActivationNode(), PriorRevision: expectedDB, PriorPayload: sha256.Sum256(priorPayload), NextPayload: sha256.Sum256(nextPayload), PriorConfig: sha256.Sum256(old), NextConfig: sha256.Sum256(next), PriorSize: len(old), NextSize: len(next)}, prior: old, next: next}
-	if err = e.writeActivationIntent(a); err != nil {
-		return zero, errors.Join(ErrActivationPending, err)
-	}
-	if err = replace(e.path("rollback.conf"), old); err != nil {
-		return zero, errors.Join(ErrActivationPending, err)
-	}
-	if err = e.activate(ctx, next); err != nil {
-		// No DB commit attempted. Restore before clearing the recovery gate.
-		if re := e.restore(old); re != nil {
-			return zero, errors.Join(ErrActivationPending, err, re)
+	stage := func(stageCtx context.Context) error {
+		if err := stageCtx.Err(); err != nil {
+			return err
 		}
-		if re := e.clearActivationIntent(a); re != nil {
-			return zero, errors.Join(ErrActivationPending, err, re)
+		if err := e.writeActivationIntent(a); err != nil {
+			return errors.Join(ErrActivationPending, err)
 		}
-		return zero, fmt.Errorf("activation failed; prior configuration restored: %w", err)
+		if err := replace(e.path("rollback.conf"), old); err != nil {
+			return errors.Join(ErrActivationPending, err)
+		}
+		if err := e.activate(stageCtx, next); err != nil {
+			// No DB commit attempted. Restore before clearing the recovery gate.
+			if re := e.restore(old); re != nil {
+				return errors.Join(ErrActivationPending, err, re)
+			}
+			if re := e.clearActivationIntent(a); re != nil {
+				return errors.Join(ErrActivationPending, err, re)
+			}
+			return fmt.Errorf("activation failed; prior configuration restored: %w", err)
+		}
+		return nil
 	}
-	dbCtx, cancel = context.WithTimeout(ctx, e.Timeout)
-	commitErr := store.CommitActivation(dbCtx, expectedDB, a.header.PriorPayload, nextPayload)
-	cancel()
+	var commitErr error
+	if useFence {
+		staged, fencedErr := runFencedActivation(ctx, e.Timeout, fenced, expectedDB, a.header.PriorPayload, nextPayload, stage)
+		if !staged {
+			return zero, fencedErr
+		}
+		commitErr = fencedErr
+	} else {
+		if err = stage(ctx); err != nil {
+			return zero, err
+		}
+		dbCtx, cancel = context.WithTimeout(ctx, e.Timeout)
+		commitErr = store.CommitActivation(dbCtx, expectedDB, a.header.PriorPayload, nextPayload)
+		cancel()
+	}
 	// Do not treat a lost commit reply as an abort. Recovery is independent of
 	// cancellation of the initiating HTTP request, but remains bounded.
 	recoveryCtx, stop := context.WithTimeout(context.Background(), 8*e.Timeout)

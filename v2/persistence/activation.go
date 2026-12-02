@@ -75,8 +75,15 @@ func (s *Store) commitActivation(ctx context.Context, expected int64, prior *[32
 	return s.commitActivationChecked(ctx, expected, prior, payload, nil)
 }
 func (s *Store) commitActivationChecked(ctx context.Context, expected int64, prior *[32]byte, payload []byte, authorize func(context.Context, *sql.Tx) error) (int64, error) {
-	if expected < 0 || expected == math.MaxInt64 || len(payload) < 1 || len(payload) > 16<<20 {
-		return 0, errors.New("invalid revision or snapshot size")
+	return s.commitActivationWithActivation(ctx, expected, prior, payload, authorize, nil)
+}
+
+// commitActivationWithActivation holds the writer fence across the authorized
+// runtime callback. The callback must not perform another database operation
+// on this store. Its caller owns durable traffic journaling and reconciliation.
+func (s *Store) commitActivationWithActivation(ctx context.Context, expected int64, prior *[32]byte, payload []byte, authorize func(context.Context, *sql.Tx) error, activate func(context.Context) error) (int64, error) {
+	if expected < 0 || expected == math.MaxInt64 || len(payload) < 1 || len(payload) > 16<<20 || (activate != nil && authorize == nil) {
+		return 0, errors.New("invalid revision, snapshot or activation authorization")
 	}
 	tx, err := s.activationTx(ctx)
 	if err != nil {
@@ -94,6 +101,19 @@ func (s *Store) commitActivationChecked(ctx context.Context, expected int64, pri
 	}
 	if current.Revision != expected || (prior != nil && sha256.Sum256(current.Payload) != *prior) {
 		return 0, ErrConflict
+	}
+	if activate != nil {
+		if err = ctx.Err(); err != nil {
+			return 0, err
+		}
+		if err = activate(ctx); err != nil {
+			return 0, err
+		}
+		// Absolute/idle expiry may occur during activation. A failed check
+		// aborts the transaction and the routing journal recovers prior traffic.
+		if err = authorize(ctx, tx); err != nil {
+			return 0, err
+		}
 	}
 	r, err := tx.ExecContext(ctx, activationWrite, expected+1, payload, expected)
 	if err != nil {
