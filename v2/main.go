@@ -35,6 +35,7 @@ type config struct {
 	DatabaseNode                       string
 	database                           *databaseRuntime
 	redirectAPI                        http.Handler
+	authAPI                            http.Handler
 }
 
 func env(k, d string) string {
@@ -199,6 +200,10 @@ func handler(c config, path string, tlsState ...*routing.AdminTLS) http.Handler 
 			return
 		}
 		if r.URL.Path != "/healthz" {
+			if c.authAPI != nil && strings.HasPrefix(r.URL.Path, authAPIPath+"/") {
+				c.authAPI.ServeHTTP(w, r)
+				return
+			}
 			if c.redirectAPI != nil && (r.URL.Path == redirectAPIPath || strings.HasPrefix(r.URL.Path, redirectAPIPath+"/")) {
 				c.redirectAPI.ServeHTTP(w, r)
 				return
@@ -273,6 +278,11 @@ func admin(c config, path string) error {
 		log.Print("redirection management unavailable: invalid development configuration")
 	}
 	c.redirectAPI = api
+	auth, authErr := configureAuthRuntime(c)
+	if authErr != nil {
+		log.Print("authentication unavailable: invalid development configuration")
+	}
+	c.authAPI = auth
 	s.Handler = handler(c, path, manager)
 	done := make(chan struct{})
 	go func() {
@@ -296,6 +306,16 @@ func main() {
 	c, e := load()
 	if e != nil {
 		log.Fatal(e)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "setup-test-node" {
+		if e = setupTestNode(c, os.Stdin); e != nil {
+			log.Fatal(e)
+		}
+		log.Print("test-node storage initialized; start the independent supervisor with the same settings")
+		return
+	}
+	if _, e = os.Lstat(filepath.Join(c.Data, setupMarker)); !os.IsNotExist(e) {
+		log.Fatal("incomplete test-node provisioning; preserve data and resolve before startup")
 	}
 	switch {
 	case len(os.Args) == 1:

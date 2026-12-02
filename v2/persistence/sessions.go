@@ -56,6 +56,9 @@ func (s *Store) IssueSession(ctx context.Context, a identity.Account, now time.T
 		return fail(e)
 	}
 	defer tx.Rollback()
+	if e = checkSessionCapacity(ctx, tx, a.ID); e != nil {
+		return fail(e)
+	}
 	res, e := tx.ExecContext(ctx, insertSession, hex.EncodeToString(v.TokenHash[:]), hex.EncodeToString(v.CSRFHash[:]), v.Issued.UnixNano(), v.LastSeen.UnixNano(), v.IdleUntil.UnixNano(), v.Expires.UnixNano(), "", int64(0), a.ID, a.Epoch, string(a.Role))
 	if e != nil {
 		return fail(e)

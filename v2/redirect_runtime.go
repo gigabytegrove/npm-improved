@@ -46,32 +46,45 @@ func configureRedirectRuntime(c config) (http.Handler, error) {
 	if err != nil || u.Scheme != c.Transport || c.database == nil || c.database.db == nil {
 		return nil, errors.New("invalid redirection management configuration")
 	}
+	runtime, err := trafficRuntime(c)
+	if err != nil {
+		return nil, err
+	}
+	guard, err := identity.NewGuard(c.database, origin, c.Transport == "http")
+	if err != nil {
+		return nil, err
+	}
+	guard, err = guard.WithIdleRenewal(authIdle, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	return newRedirectAPI(guard, redirectService{engine: routing.Engine{Runtime: runtime, Nginx: c.Nginx, Timeout: databaseRecoveryTimeout}, open: c.database.openStore})
+}
+
+// trafficRuntime is shared by setup and the actual operator service.
+func trafficRuntime(c config) (routing.Runtime, error) {
 	bind, err := netip.ParseAddr(os.Getenv("NPMI_HTTP_BIND"))
 	if err != nil {
-		return nil, errors.New("explicit HTTP binding required for development service management")
+		return routing.Runtime{}, errors.New("explicit HTTP binding required for development service management")
 	}
 	port, err := strconv.Atoi(os.Getenv("NPMI_HTTP_PORT"))
 	if err != nil || port < 1 || port > 65535 {
-		return nil, errors.New("explicit HTTP port required for development service management")
+		return routing.Runtime{}, errors.New("explicit HTTP port required for development service management")
 	}
 	runtime := routing.Runtime{Root: filepath.Dir(c.Conf), Bind: bind, Port: port, StreamModule: os.Getenv("NPMI_STREAM_MODULE")}
 	httpsBind, httpsPort := os.Getenv("NPMI_HTTPS_BIND"), os.Getenv("NPMI_HTTPS_PORT")
 	if httpsBind != "" || httpsPort != "" {
 		runtime.HTTPSBind, err = netip.ParseAddr(httpsBind)
 		if err != nil {
-			return nil, errors.New("invalid HTTPS binding")
+			return routing.Runtime{}, errors.New("invalid HTTPS binding")
 		}
 		runtime.HTTPSPort, err = strconv.Atoi(httpsPort)
 		if err != nil || runtime.HTTPSPort < 1 || runtime.HTTPSPort > 65535 {
-			return nil, errors.New("invalid HTTPS port")
+			return routing.Runtime{}, errors.New("invalid HTTPS port")
 		}
 	}
 	if _, err = routing.Render(runtime, routing.Config{}, strings.Repeat("0", 32)); err != nil {
-		return nil, errors.New("invalid traffic runtime configuration")
+		return routing.Runtime{}, errors.New("invalid traffic runtime configuration")
 	}
-	guard, err := identity.NewGuard(c.database, origin, c.Transport == "http")
-	if err != nil {
-		return nil, err
-	}
-	return newRedirectAPI(guard, redirectService{engine: routing.Engine{Runtime: runtime, Nginx: c.Nginx, Timeout: databaseRecoveryTimeout}, open: c.database.openStore})
+	return runtime, nil
 }

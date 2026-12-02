@@ -96,7 +96,11 @@ func startDatabaseRuntime(ctx context.Context, data, conf, nginx, node string, o
 		defer close(r.done)
 		defer db.Close()
 		var wg sync.WaitGroup
-		wg.Add(2)
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			r.runSessionMaintenance(child)
+		}()
 		go func() {
 			defer wg.Done()
 			r.runDatabaseProbe(child, databaseProbeInterval, databaseProbeTimeout, reader.Probe)
