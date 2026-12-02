@@ -1,0 +1,8 @@
+# Coordinated startup recovery — continuation of passes 15–17
+
+Fixes a real interruption window in managed startup: the database activation intent may survive after the separate rollback file is removed, or active.conf may be missing. Startup now validates the complete durable intent, selects its prior generation, refuses conflicting or corrupt evidence without overwriting it, validates the exact selected configuration using NGINX, and checks that the intent has not changed before clearing a verified file-layer rollback record. Only database reconciliation may clear the database intent. Startup deliberately does not guess whether the DB committed.
+
+Managed file reads now reject symlinks, FIFOs, directories and oversized files using descriptor-based checks and bounded reads instead of a pathname stat followed by an unbounded open.
+
+## Verification
+Linux amd64, Go 1.23.2, NGINX 1.26.3. In a reconstructed local subset, the actual new startup-selection and managed-read sources, actual modified startup.go, and new tests passed four top-level test groups with 12 startup-selection subcases and three live-NGINX startup subcases, including three repeated race-detector runs. Existing journal and transaction helper logic was copied locally to support this subset; these local-only copies are not committed. Go vet and build passed for the subset. Real NGINX validation and revision socket probes were executed. The entire branch, approved SQL drivers, external SQL engines and Admin service lifecycle integration remain unqualified. Corrupt or contradictory intent blocks managed NGINX startup rather than inventing a safe generation. No release or GitHub Actions.

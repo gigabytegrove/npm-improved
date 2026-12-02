@@ -21,13 +21,14 @@ type StartupRecovery struct {
 	old     []byte
 	rev     string
 	journal bool
+	intent  *activationIntent
 	release func()
 	once    sync.Once
 }
 
 // PrepareStartup validates every managed startup and restores the last
-// committed generation if a rollback journal exists. Unmanaged development
-// fixtures are identified by their distinct configuration filename.
+// known-good generation if a rollback journal or coordinated intent exists.
+// Unmanaged development fixtures are identified by their distinct filename.
 func PrepareStartup(ctx context.Context, nginx, conf string, timeout time.Duration) (*StartupRecovery, error) {
 	if filepath.Base(conf) != "active.conf" {
 		return nil, nil
@@ -50,23 +51,13 @@ func PrepareStartup(ctx context.Context, nginx, conf string, timeout time.Durati
 	if _, err = e.master(); err == nil {
 		return nil, fmt.Errorf("refusing startup while managed NGINX master is live")
 	}
-	path := e.path("rollback.conf")
-	old, err := readRegular(path)
-	journal := true
-	if os.IsNotExist(err) {
-		journal = false
-		path = conf
-		old, err = readRegular(path)
-	}
+	selection, err := e.selectStartup(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rev, err := revision(old)
+	rev, err := revision(selection.config)
 	if err != nil {
-		return nil, fmt.Errorf("invalid managed startup configuration: %w", err)
-	}
-	if err = e.command(ctx, "-t", "-c", path); err != nil {
-		return nil, fmt.Errorf("last committed configuration failed validation: %w", err)
+		return nil, err
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
@@ -74,13 +65,13 @@ func PrepareStartup(ctx context.Context, nginx, conf string, timeout time.Durati
 	if err = e.clearStaleRevisionSocket(); err != nil {
 		return nil, err
 	}
-	if journal {
-		if err = replace(conf, old); err != nil {
+	if selection.restore {
+		if err = replace(conf, selection.config); err != nil {
 			return nil, fmt.Errorf("restore startup configuration: %w", err)
 		}
 	}
 	keep = true
-	return &StartupRecovery{engine: e, old: old, rev: rev, journal: journal, release: unlock}, nil
+	return &StartupRecovery{engine: e, old: selection.config, rev: rev, journal: selection.journal, intent: selection.intent, release: unlock}, nil
 }
 
 // Abort releases the lock without clearing any journal. Call when spawning
@@ -118,6 +109,9 @@ func (s *StartupRecovery) Confirm(ctx context.Context, pid int) error {
 	b, err := readRegular(s.engine.path("active.conf"))
 	if err != nil || !bytes.Equal(b, s.old) {
 		return fmt.Errorf("managed startup configuration changed")
+	}
+	if err = s.engine.confirmStartupIntent(s.intent); err != nil {
+		return err
 	}
 	if s.journal {
 		b, err = readRegular(s.engine.path("rollback.conf"))

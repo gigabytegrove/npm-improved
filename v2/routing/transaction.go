@@ -71,16 +71,6 @@ func replace(path string, b []byte) error {
 	}
 	return syncDir(d)
 }
-func readRegular(path string) ([]byte, error) {
-	s, e := os.Lstat(path)
-	if e != nil {
-		return nil, e
-	}
-	if !s.Mode().IsRegular() || s.Size() > 16<<20 {
-		return nil, fmt.Errorf("invalid managed file %s", path)
-	}
-	return os.ReadFile(path)
-}
 func (e Engine) path(n string) string { return filepath.Join(e.Runtime.Root, n) }
 func (e Engine) lock() (func(), error) {
 	if err := validateRuntime(e.Runtime); err != nil {
