@@ -30,6 +30,8 @@ type databaseRuntime struct {
 	status databaseRuntimeStatus
 	cancel context.CancelFunc
 	done   chan struct{}
+	db     *sql.DB
+	node   string
 }
 
 func newDatabaseRuntime() *databaseRuntime {
@@ -89,6 +91,7 @@ func startDatabaseRuntime(ctx context.Context, data, conf, nginx, node string, o
 	r.status = databaseRuntimeStatus{Database: "checking", Recovery: "checking"}
 	child, cancel := context.WithCancel(ctx)
 	r.cancel, r.done = cancel, make(chan struct{})
+	r.db, r.node = db, node
 	go func() {
 		defer close(r.done)
 		defer db.Close()

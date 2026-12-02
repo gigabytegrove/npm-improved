@@ -48,6 +48,7 @@ type Proxy struct {
 	ForwardedSource ForwardedSource
 }
 type Redirect struct {
+	ID           string `json:"ID,omitempty"`
 	Names        []string
 	Disabled     bool
 	Destination  string

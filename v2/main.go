@@ -34,6 +34,7 @@ type config struct {
 	Trusted                            []netip.Prefix
 	DatabaseNode                       string
 	database                           *databaseRuntime
+	redirectAPI                        http.Handler
 }
 
 func env(k, d string) string {
@@ -198,6 +199,10 @@ func handler(c config, path string, tlsState ...*routing.AdminTLS) http.Handler 
 			return
 		}
 		if r.URL.Path != "/healthz" {
+			if c.redirectAPI != nil && (r.URL.Path == redirectAPIPath || strings.HasPrefix(r.URL.Path, redirectAPIPath+"/")) {
+				c.redirectAPI.ServeHTTP(w, r)
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}
@@ -263,6 +268,11 @@ func admin(c config, path string) error {
 			log.Print("database recovery shutdown exceeded budget; durable intent retained")
 		}
 	}()
+	api, apiErr := configureRedirectRuntime(c)
+	if apiErr != nil {
+		log.Print("redirection management unavailable: invalid development configuration")
+	}
+	c.redirectAPI = api
 	s.Handler = handler(c, path, manager)
 	done := make(chan struct{})
 	go func() {
