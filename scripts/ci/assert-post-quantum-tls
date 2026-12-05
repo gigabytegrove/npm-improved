@@ -1,0 +1,61 @@
+#!/bin/bash
+# Exercise the actual installed NGINX and OpenSSL, not a version label.
+set -Eeuo pipefail
+umask 077
+tmp=$(mktemp -d)
+pid=
+cleanup() {
+  if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+for package in libssl3t64 openssl; do
+  version=$(dpkg-query -W -f='${Version}' "$package")
+  dpkg --compare-versions "$version" ge '3.5.5-1~deb13u2'
+  printf '%s %s\n' "$package" "$version"
+done
+openssl version
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 1 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1
+cat > "$tmp/nginx.conf" <<EOF
+daemon off;
+pid $tmp/nginx.pid;
+error_log stderr;
+events { worker_connections 64; }
+http {
+  access_log off;
+  include /etc/nginx/conf.d/include/pqc-groups.conf;
+  server {
+    listen 127.0.0.1:18443 ssl;
+    server_name localhost;
+    ssl_certificate $tmp/cert.pem;
+    ssl_certificate_key $tmp/key.pem;
+    include /etc/nginx/conf.d/include/ssl-ciphers.conf;
+    location / { return 204; }
+  }
+}
+EOF
+mkdir -p /var/cache/nginx/client_temp /var/cache/nginx/proxy_temp /var/cache/nginx/fastcgi_temp /var/cache/nginx/uwsgi_temp /var/cache/nginx/scgi_temp
+nginx -t -p "$tmp/" -c "$tmp/nginx.conf"
+nginx -p "$tmp/" -c "$tmp/nginx.conf" &
+pid=$!
+ready=0
+for attempt in $(seq 1 40); do
+  kill -0 "$pid"
+  if (echo >/dev/tcp/127.0.0.1/18443) 2>/dev/null; then ready=1; break; fi
+  sleep .25
+done
+test "$ready" = 1
+probe() {
+  local protocol=$1 offered=$2 expected=$3 output
+  output=$(timeout 15 openssl s_client -connect 127.0.0.1:18443 -servername localhost -verify_hostname localhost -verify_return_error -CAfile "$tmp/cert.pem" -brief "$protocol" -groups "$offered" </dev/null 2>&1)
+  printf '%s\n' "$output"
+  grep -F 'Verification: OK' <<<"$output"
+  grep -F "$expected" <<<"$output"
+}
+probe -tls1_3 X25519MLKEM768 X25519MLKEM768
+probe -tls1_3 X25519 X25519
+# A client advertising hybrid support but sending only a classical initial share.
+probe -tls1_3 'X25519:X25519MLKEM768' X25519MLKEM768
+probe -tls1_2 P-256 TLSv1.2
+echo 'PASS: hybrid TLS negotiation, deferred hybrid share and classical compatibility'
