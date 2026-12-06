@@ -114,9 +114,11 @@ for ROOT in "${ROOTS[@]}"; do
   else
     echo "Preserving historical generated app name"
   fi
-  printf '%s\n' "NPM_IMAGE=$OLD" "NPM_HOST_PROJECT_DIR=$ROOT" NPM_DEPLOYMENT_MODE=sqlite ADMIN_PORT=81 DISABLE_IPV6=true INITIAL_ADMIN_EMAIL=qualification@example.test "INITIAL_ADMIN_PASSWORD=$PASSWORD" | docker exec -i "$LAB" sh -c 'umask 077; cat > "$1/.env"' sh "$ROOT"
+  printf '%s\n' "NPM_IMAGE=$OLD" "NPM_FIREWALL_IMAGE=ghcr.io/gigabytegrove/npm-improved-firewall:v1.8.0" "NPM_HOST_PROJECT_DIR=$ROOT" NPM_DEPLOYMENT_MODE=sqlite ADMIN_PORT=81 DISABLE_IPV6=true INITIAL_ADMIN_EMAIL=qualification@example.test "INITIAL_ADMIN_PASSWORD=$PASSWORD" | docker exec -i "$LAB" sh -c 'umask 077; cat > "$1/.env"' sh "$ROOT"
   C=(--project-directory "$ROOT" -f "$ROOT/compose.yaml" --env-file "$ROOT/.env")
-  D compose "${C[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 300
+  D compose "${C[@]}" up -d --no-build --pull never --wait --wait-timeout 300
+  D compose "${C[@]}" stop firewall
+  [[ $(D inspect -f '{{.State.Running}}' npm-improved-firewall-1) == false ]]
   CID=$(D compose "${C[@]}" ps -q app)
   wait_health "$CID"
   TOKEN=$(login "$CID"); [[ -n "$TOKEN" ]]
