@@ -1,0 +1,24 @@
+name: NPMi v1.8.0 direct upgrade recovery
+on:
+  push:
+    branches: [fix/native-updater-recovery-188]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  legacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download published runtime (no compilation)
+        run: |
+          mkdir -p "$RUNNER_TEMP/npmi-legacy/dist"
+          cd "$RUNNER_TEMP/npmi-legacy/dist"
+          for asset in npm-improved-v1.8.7-linux-amd64.tar.gz npm-improved-v1.8.7-host-updater.tar.gz npm-improved-v1.8.7-SHA256SUMS.txt; do
+            curl -fsSL --retry 3 "https://github.com/gigabytegrove/npm-improved/releases/download/v1.8.7/$asset" -o "$asset"
+          done
+          printf '%s  %s\n' 945bea376deb3040dd3810ce8018d81d9ba64e6234cc0df63c0e685e6c54a7bf npm-improved-v1.8.7-linux-amd64.tar.gz 30b58d03abdf0b56735a4553c918b70ed6deebe1d384a2803fa0fdabd6433766 npm-improved-v1.8.7-host-updater.tar.gz 4413905dc3b8e01e77e292894800e7a54adce3a1d7b69cfcbb26b1529635a333 npm-improved-v1.8.7-SHA256SUMS.txt | sha256sum -c -
+      - name: Isolated direct upgrade and recovery
+        run: |
+          bash scripts/release/qualify-180-recovery.sh "$RUNNER_TEMP/npmi-legacy" "$RUNNER_TEMP/npmi-legacy"
