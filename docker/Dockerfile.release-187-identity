@@ -1,0 +1,6 @@
+# Final release identity layer over the checksum-qualified PQ TLS image.
+FROM npmi_qualified
+ARG BUILD_COMMIT
+ARG BUILD_DATE
+ENV NPM_BUILD_COMMIT=$BUILD_COMMIT NPM_BUILD_DATE=$BUILD_DATE
+LABEL org.opencontainers.image.revision=$BUILD_COMMIT org.opencontainers.image.created=$BUILD_DATE
