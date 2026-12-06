@@ -286,6 +286,11 @@ wait_healthy() {
 }
 
 restore_previous() {
+    failed_cid="$(compose ps -aq app 2>/dev/null || true)"
+    if [ -n "$failed_cid" ]; then
+      evidence="$(dirname "$DISPATCH")/last-failed-target.log"
+      (umask 077; docker inspect --format '{{json .State}}' "$failed_cid"; docker logs --timestamps --tail 300 "$failed_cid") > "$evidence" 2>&1 || true
+    fi
 	if [ ! -f "$PREVIOUS_ENV" ]; then
 		return 1
 	fi

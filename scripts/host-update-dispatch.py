@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """systemd-launched, root-owned in-place updater. Creates NO containers."""
 import fcntl
+import datetime
 import hashlib
 from urllib.request import Request, urlopen
 import copy
@@ -375,6 +376,116 @@ def normalize_app_name(root, version):
         candidate.unlink(missing_ok=True)
 
 
+ACTIVE_STATES = {"preflight", "pulling", "staging", "restarting", "verifying", "rolling_back"}
+
+
+def recover_abandoned(root):
+    """Reconcile only an idle native executor with a proven live deployment.
+
+    Never start/recreate a container or restore an environment from this timer.
+    An ambiguous or partially converted deployment remains blocked for review.
+    """
+    root = Path(root).resolve()
+    data = root / "data"
+    if data.is_symlink() or not data.is_dir() or data.stat().st_mode & stat.S_IWOTH:
+        raise ValueError("Unsafe native updater data directory")
+    ready = data / "host-updater-ready.json"
+    if ready.is_symlink() or not ready.is_file():
+        return False
+    marker = json.loads(ready.read_text())
+    if marker.get("mode") != "native-host-service" or marker.get("project_dir") != str(root):
+        return False
+    unit = "npm-improved-update-" + hashlib.sha256(str(root).encode()).hexdigest()[:12] + ".service"
+    if subprocess.check_output(["systemctl", "show", unit, "-p", "ActiveState", "--value"],
+                               text=True, timeout=10).strip() not in {"inactive", "failed"}:
+        return False
+    fd = os.open(data / ".host-update.lock",
+                 os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "a+") as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise ValueError("Unsafe native updater lock")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        for name in ("host-update-request.json", "embedded-update-request.json"):
+            p = data / name
+            if p.exists() or p.is_symlink():
+                return False
+        path = data / "update-status.json"
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            return False
+        raw = path.read_bytes()
+        status = json.loads(raw)
+        if status.get("state") not in ACTIVE_STATES:
+            return False
+        now = datetime.datetime.now(datetime.timezone.utc)
+        started = datetime.datetime.fromisoformat(status["started_at"].replace("Z", "+00:00"))
+        if started.tzinfo is None or (now - started).total_seconds() < 900:
+            return False
+        ids = subprocess.check_output(["docker", "ps", "-q", "--no-trunc",
+            "--filter", "label=com.docker.compose.service=app",
+            "--filter", "label=com.docker.compose.project.working_dir=" + str(root)],
+            text=True, timeout=15).splitlines()
+        if len(ids) != 1:
+            return False
+        cid = ids[0]
+        app = inspect_container(cid)
+        if app["State"].get("Health", {}).get("Status") != "healthy":
+            return False
+        labels = app["Config"]["Labels"]
+        files = labels.get("com.docker.compose.project.config_files", "").split(",")
+        if len(files) != 1:
+            return False
+        compose_file = Path(files[0])
+        if compose_file.parent.resolve() != root or compose_file.is_symlink():
+            return False
+        model = compose_model(root, compose_file)
+        if model.get("name") != labels.get("com.docker.compose.project"):
+            return False
+        service = model["services"]["app"]
+        if service.get("image") != app["Config"]["Image"]:
+            return False
+        if (service.get("network_mode") == "host") != (app["HostConfig"]["NetworkMode"] == "host"):
+            return False
+        mounts = {m["Destination"]: Path(m["Source"]).resolve() for m in app["Mounts"]}
+        if mounts.get("/data") != data or mounts.get("/etc/letsencrypt") != root / "letsencrypt":
+            return False
+        env = dict(v.split("=", 1) for v in app["Config"]["Env"] if "=" in v)
+        version = env.get("NPM_BUILD_VERSION", "").lstrip("v")
+        allowed = {str(status.get(key, "")).lstrip("v") for key in
+                   ("source_version", "previous_version", "target_version")}
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?", version) or version not in allowed:
+            return False
+        if labels.get("org.opencontainers.image.version", "").lstrip("v") != version:
+            return False
+        health = subprocess.check_output(["docker", "exec", cid, "sh", "-ec",
+            'curl -fsS --max-time 10 "http://127.0.0.1:${NPM_ADMIN_PORT:-81}/__npm_improved/health"'],
+            text=True, timeout=15)
+        if json.loads(health).get("status") not in {"ok", "degraded"}:
+            return False
+        if path.read_bytes() != raw:
+            return False
+        metadata = path.stat()
+        # Keep a private original receipt in the root-owned native program directory.
+        receipt = Path(__file__).resolve().parent / ("abandoned-" + hashlib.sha256(raw).hexdigest() + ".json")
+        atomic_bytes(receipt, raw)
+        status.update(state="failed", completed_at=now.isoformat(),
+                      message="An interrupted native update was reconciled. The running application was verified; a new update may be requested.")
+        with tempfile.NamedTemporaryFile(dir=data, prefix=".reconciled-", delete=False) as out:
+            temp = Path(out.name)
+            try:
+                os.fchown(out.fileno(), metadata.st_uid, metadata.st_gid)
+                os.fchmod(out.fileno(), stat.S_IMODE(metadata.st_mode))
+                out.write((json.dumps(status, indent=2) + "\n").encode())
+                out.flush()
+                os.fsync(out.fileno())
+                os.replace(temp, path)
+            finally:
+                temp.unlink(missing_ok=True)
+        return True
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Project path required")
@@ -492,6 +603,11 @@ def main():
             # An unreachable GitHub release must never undo a healthy app.
             # The host's periodic maintenance timer retries failed refreshes.
             app_release = version if action == "update" else source
+            if action == "update":
+                try:
+                    normalize_app_name(root, version)
+                except (ValueError, OSError, subprocess.SubprocessError) as error:
+                    print("Healthy application retained; container-name normalization deferred: " + str(error), file=sys.stderr)
             if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?", app_release.lstrip("v")):
                 try:
                     command = [str(maintenance), str(root), "--version", app_release.lstrip("v")]
@@ -520,6 +636,8 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--normalize-app-name":
         normalize_app_name(*sys.argv[2:])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--recover-abandoned":
+        recover_abandoned(sys.argv[2])
     elif len(sys.argv) == 5 and sys.argv[1] == "--transition-embedded":
         transition_embedded(*sys.argv[2:])
     elif len(sys.argv) == 6 and sys.argv[1] == "--prepare-host-compose":

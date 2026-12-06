@@ -133,9 +133,8 @@ systemctl is-active --quiet "$UNIT-maintenance.timer" || {
 
 # Readiness is written only after all programs and systemd units are ready.
 # The new program is authenticated by the existing native updater package.
-if [[ -f "$ROOT/data/host-updater-ready.json" ]]; then
-  python3 "$BIN/host-update-dispatch.py" --normalize-app-name "$ROOT" "$VERSION"
-fi
+# Program refresh is independent of the installed application version.
+# Only a verified successful application replacement may normalize its name.
 python3 - "$ROOT/data/host-updater-ready.json" "$ROOT" "$UNIT" "$VERSION" <<'PY'
 import json
 import os

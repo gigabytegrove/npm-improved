@@ -1,0 +1,21 @@
+name: Native updater recovery regression
+on:
+  push:
+    branches: [fix/native-updater-recovery-188]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell and Python syntax
+        run: |
+          bash -n scripts/install-host-updater
+          sh -n scripts/update-handoff.sh
+          python3 -m py_compile scripts/host-update-dispatch.py scripts/host-update-maintenance.py
+      - name: Native updater regression tests
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_host_updater*.py' -v
+          python3 -m unittest discover -s scripts -p 'test_updater_compatibility.py' -v

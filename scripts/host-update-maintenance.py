@@ -218,7 +218,18 @@ def main():
     root = Path(args.project).resolve()
     version = args.version or app_version(root)
     try:
-        changed = maintain(root, version, force=args.force)
+        if args.version is None:
+            # The dispatcher may call explicit-version maintenance while holding
+            # its lock; only the independent periodic timer reconciles abandoned work.
+            subprocess.run([sys.executable, str(Path(__file__).with_name("host-update-dispatch.py")),
+                            "--recover-abandoned", str(root)], check=True, timeout=90)
+        ready_version = read_ready(root).get("component_version", "0.0.0")
+        if (not args.force and version_sort_key(ready_version) is not None
+                and newer_than(ready_version, version)):
+            print("Native updater is already ahead of the running application")
+            changed = False
+        else:
+            changed = maintain(root, version, force=args.force)
     except Exception as error:
         message = f"Host updater maintenance: {explain_maintenance_error(error)}"
         print(message, file=sys.stderr)
