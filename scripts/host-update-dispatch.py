@@ -332,7 +332,9 @@ def normalize_app_name(root, version):
     cid = ids[0]
     actual = inspect_container(cid)
     labels = actual["Config"]["Labels"]
-    if labels.get("org.opencontainers.image.version", "").lstrip("v") != version.lstrip("v"):
+    environment = dict(entry.split("=", 1) for entry in actual["Config"].get("Env", []) if "=" in entry)
+    if (labels.get("org.opencontainers.image.version", "").lstrip("v") != version.lstrip("v")
+            or environment.get("NPM_BUILD_VERSION", "").lstrip("v") != version.lstrip("v")):
         raise ValueError("Running NPMi image version does not match the verified updater")
     if actual.get("State", {}).get("Health", {}).get("Status") != "healthy":
         raise ValueError("NPMi must be healthy before normalizing its name")
@@ -374,6 +376,35 @@ def normalize_app_name(root, version):
         print("NPMi canonical container name verified; project and mounts unchanged")
     finally:
         candidate.unlink(missing_ok=True)
+
+
+def reconcile_completed_update_name(root, version):
+    """Bridge the old dispatcher's completed transaction into the new installer.
+
+    A package refresh alone is not permission to rename a running deployment.
+    The legacy handoff must have recorded a completed update to this exact
+    version, and normalize_app_name must independently verify the running
+    image identity, health, Compose identity and absence of a name conflict.
+    """
+    root = Path(root).resolve()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?", version):
+        raise ValueError("Invalid verified updater version")
+    path = root / "data" / "update-status.json"
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            return False
+        status = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(status, dict) or status.get("state") != "completed"
+                or status.get("action") != "update"
+                or str(status.get("target_version", "")).lstrip("v") != version):
+            return False
+        normalize_app_name(root, version)
+        return True
+    except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
+        # Preserve a healthy application and finish native program readiness.
+        # A shared host may legitimately have an occupied canonical name.
+        print("Container-name reconciliation deferred: " + str(error), file=sys.stderr)
+        return False
 
 
 ACTIVE_STATES = {"preflight", "pulling", "staging", "restarting", "verifying", "rolling_back"}
@@ -636,6 +667,8 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--normalize-app-name":
         normalize_app_name(*sys.argv[2:])
+    elif len(sys.argv) == 4 and sys.argv[1] == "--reconcile-completed-update-name":
+        reconcile_completed_update_name(*sys.argv[2:])
     elif len(sys.argv) == 3 and sys.argv[1] == "--recover-abandoned":
         recover_abandoned(sys.argv[2])
     elif len(sys.argv) == 5 and sys.argv[1] == "--transition-embedded":

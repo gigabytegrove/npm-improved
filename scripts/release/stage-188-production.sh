@@ -54,6 +54,35 @@ convert() {
   fi
 }
 convert "$BASE/dist" "$WORK/base-oci" v1.8.7
+# Optional reuse of the exact previously qualified 1.8.8 filesystem.
+# The old manifest and config hashes are pinned to the retained build log.
+FOUNDATION="$WORK/base-oci"
+OVERLAY="$SOURCE/docker/Dockerfile.release-188"
+if [[ -n "${NPMI_188_SEED_DIST:-}" ]]; then
+  SEED="$(realpath -e "$NPMI_188_SEED_DIST")"
+  (cd "$SEED" && sha256sum -c "$PREFIX-SHA256SUMS.txt")
+  python3 - "$SEED" <<'PY'
+import hashlib,json,pathlib,sys,tarfile
+seed=pathlib.Path(sys.argv[1])
+expected={
+ "amd64":"f6f3964f9c4821205caaedaa6bb8a7705ea31cd67488257fb95d2b610ed259cd",
+ "arm64":"a054ba7a7299d3b78ac0002a3f6d17286f154d82fc68c3c730d9550e04c7b441",
+}
+for arch,digest in expected.items():
+    with tarfile.open(seed/f"npm-improved-v1.8.8-linux-{arch}.tar.gz","r:gz") as t:
+        rows=json.load(t.extractfile("manifest.json"))
+        assert len(rows)==1 and rows[0]["RepoTags"]==["ghcr.io/gigabytegrove/npm-improved:v1.8.8"]
+        raw=t.extractfile(rows[0]["Config"]).read()
+        assert hashlib.sha256(raw).hexdigest()==digest
+        config=json.loads(raw)
+        assert config["architecture"]==arch
+        assert config["config"]["Labels"]["org.opencontainers.image.revision"]=="aca1dc9f42cf70bca7f565dca4d10b4b781e0ece"
+        print("PASS: retained exact 1.8.8 runtime",arch)
+PY
+  convert "$SEED" "$WORK/seed-oci" v1.8.8
+  FOUNDATION="$WORK/seed-oci"
+  OVERLAY="$SOURCE/docker/Dockerfile.release-188-promote"
+fi
 BUILD_DATE="$(git -C "$SOURCE" show -s --format=%cI "$PIN")"
 if [[ ! -f "$DIST/$PREFIX-SHA256SUMS.txt" ]]; then
   # Avoid rebuilding an archive on resume; use only completed, identity-checked outputs.
@@ -61,9 +90,9 @@ if [[ ! -f "$DIST/$PREFIX-SHA256SUMS.txt" ]]; then
     output="$DIST/$PREFIX-linux-$arch.tar.gz"
     if [[ ! -f "$output" ]]; then
       ctx="$(mktemp -d "$WORK/overlay.XXXXXXXX")"
-      cp "$SOURCE/docker/Dockerfile.release-188" "$ctx/Dockerfile"
+      cp "$OVERLAY" "$ctx/Dockerfile"
       docker buildx build --builder "$builder" --platform "linux/$arch" --network none --provenance=false \
-        --build-context "npmi_qualified=oci-layout://$WORK/base-oci:$arch" \
+        --build-context "npmi_qualified=oci-layout://$FOUNDATION:$arch" \
         --build-arg "BUILD_COMMIT=$PIN" --build-arg "BUILD_DATE=$BUILD_DATE" \
         --tag "$IMAGE:v$VERSION" --output "type=docker,dest=$output.tar" "$ctx"
       gzip -1 -c "$output.tar" > "$output.tmp"
@@ -82,9 +111,10 @@ if [[ ! -f "$DIST/$PREFIX-SHA256SUMS.txt" ]]; then
 fi
 (cd "$DIST" && sha256sum -c "$PREFIX-SHA256SUMS.txt")
 # Prove the only new runtime layer is the explicit version identity change.
-python3 - "$WORK" "$PIN" <<'PY'
-import json,sys,tarfile,pathlib
+python3 - "$WORK" "$PIN" "${NPMI_188_SEED_DIST:-}" <<'PY'
+import json,sys,tarfile,pathlib,copy
 w=pathlib.Path(sys.argv[1]); pin=sys.argv[2]
+seed=pathlib.Path(sys.argv[3]) if sys.argv[3] else None
 def config(path,tag):
     with tarfile.open(path,"r:gz") as t:
         records=json.load(t.extractfile("manifest.json"))
@@ -95,6 +125,17 @@ for arch in ("amd64","arm64"):
     new=config(w/"dist"/f"npm-improved-v1.8.8-linux-{arch}.tar.gz","v1.8.8")
     assert old["architecture"]==new["architecture"]==arch
     assert old["rootfs"]["diff_ids"]==new["rootfs"]["diff_ids"][:-1]
+    if seed is not None:
+        retained=config(seed/f"npm-improved-v1.8.8-linux-{arch}.tar.gz","v1.8.8")
+        assert retained["rootfs"]==new["rootfs"]
+        def execution_identity(config):
+            result=copy.deepcopy(config["config"])
+            result["Env"]=[v for v in result.get("Env",[]) if v.split("=",1)[0] not in {"NPM_BUILD_COMMIT","NPM_BUILD_DATE"}]
+            for key in ("org.opencontainers.image.revision","org.opencontainers.image.created"):
+                result["Labels"].pop(key,None)
+            return result
+        assert execution_identity(retained)==execution_identity(new)
+        print("PASS: identical retained runtime filesystem and execution settings",arch)
     assert new["config"]["Labels"]["org.opencontainers.image.revision"]==pin
     assert new["config"]["Labels"]["org.opencontainers.image.version"]=="1.8.8"
     assert new["config"]["Labels"]["io.gigabytegrove.npmi.updater-compatibility"]=="dual"

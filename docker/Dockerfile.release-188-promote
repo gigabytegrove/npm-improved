@@ -1,0 +1,6 @@
+# Metadata-only promotion of the already-built 1.8.8 runtime.
+FROM npmi_qualified
+ARG BUILD_COMMIT
+ARG BUILD_DATE
+ENV NPM_BUILD_COMMIT=$BUILD_COMMIT NPM_BUILD_DATE=$BUILD_DATE
+LABEL org.opencontainers.image.revision=$BUILD_COMMIT org.opencontainers.image.created=$BUILD_DATE
