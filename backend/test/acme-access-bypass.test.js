@@ -39,5 +39,5 @@ test("forced HTTPS exempts any HTTP-01 challenge token, not just a test file", (
 
 test("production Docker build includes the forced-HTTPS exception", () => {
 	const dockerfile = read("docker/Dockerfile");
-	assert.match(dockerfile, /COPY docker\/rootfs\/etc\/nginx\/conf\.d\/include\/force-ssl\.conf \/etc\/nginx\/conf\.d\/include\/force-ssl\.conf/);
+	assert.ok(dockerfile.split("\n").some(line => line.trim() === "COPY docker/rootfs/ /"), "Clean production build includes the complete rootfs");
 });

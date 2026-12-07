@@ -8,6 +8,7 @@ COPY backend/package.json /app/package.json
 COPY backend/yarn.lock /app/yarn.lock
 COPY backend/lib/certbot.js /app/lib/certbot.js
 COPY backend/test/security-stabilization.test.js /app/test/security-stabilization.test.js
+COPY backend/test/acme-access-bypass.test.js /app/test/acme-access-bypass.test.js
 COPY backend/certbot/security-constraints.txt /app/certbot/security-constraints.txt
 COPY backend/certbot/security-pins.txt /tmp/security-pins.txt
 WORKDIR /app
@@ -22,3 +23,6 @@ RUN set -eux; \
     rm /tmp/security-pins.txt; \
     certbot --version; \
     /usr/local/libexec/npm-improved/assert-post-quantum-tls
+
+# npm is build tooling; Certbot plugins are installed with Python pip.
+RUN rm -rf /usr/local/lib/node_modules/npm && rm -f /usr/local/bin/npm /usr/local/bin/npx
