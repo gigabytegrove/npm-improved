@@ -1,0 +1,24 @@
+# Candidate only. Preserve the published application and native updater.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN set -eux; apt-get update; apt-get -y upgrade; rm -rf /var/lib/apt/lists/*
+COPY backend/package.json /app/package.json
+COPY backend/yarn.lock /app/yarn.lock
+COPY backend/lib/certbot.js /app/lib/certbot.js
+COPY backend/test/security-stabilization.test.js /app/test/security-stabilization.test.js
+COPY backend/certbot/security-constraints.txt /app/certbot/security-constraints.txt
+COPY backend/certbot/security-pins.txt /tmp/security-pins.txt
+WORKDIR /app
+# Resolve the reviewed minimum fixes on the original dependency graph.
+# The generated lockfile is exported for review before release qualification.
+RUN set -eux; \
+    node -e 'const fs=require("node:fs");const f="package.json";const p=require("./"+f);p.version=process.env.NPM_BUILD_VERSION;fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n");'; \
+    npm_config_nodedir=/usr/local yarn install --non-interactive --network-timeout 180000; \
+    yarn cache clean; \
+    /opt/certbot/bin/python -m pip install --no-cache-dir --upgrade -r /tmp/security-pins.txt; \
+    /opt/certbot/bin/python -m pip check; \
+    rm /tmp/security-pins.txt; \
+    certbot --version; \
+    /usr/local/libexec/npm-improved/assert-post-quantum-tls

@@ -1,0 +1,51 @@
+name: NPMi security stabilization candidate
+on:
+  push:
+    branches: [security/stabilization-20261207]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            digest: sha256:722c5c988d56d1ba91d2d564fe8907ffa385f593449ecb382602c7934c7e43a2
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            digest: sha256:797b89d836949a3409eaeafbed03a0889a1cf010ce0a78165cb39145d98c4395
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated candidate from exact audited runtime
+        run: |
+          set -Eeuo pipefail
+          docker build --build-arg BASE_IMAGE=ghcr.io/gigabytegrove/npm-improved@${{ matrix.digest }} -f docker/Dockerfile.security-stabilization -t npmi-security:candidate .
+          mkdir -p evidence
+          cid="$(docker create npmi-security:candidate)"
+          docker cp "$cid:/app/yarn.lock" evidence/yarn.lock
+          docker cp "$cid:/app/package.json" evidence/package.json
+          docker rm "$cid"
+      - name: Verify patched dependency tree and runtime smoke tests
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --entrypoint node npmi-security:candidate --test /app/test/security-stabilization.test.js
+          docker run --rm --entrypoint /bin/bash npmi-security:candidate -ec 'cd /app; /opt/certbot/bin/python -m pip check; nginx -v; /usr/local/libexec/npm-improved/assert-post-quantum-tls'
+          mkdir -p evidence
+          docker run --rm --entrypoint /bin/bash npmi-security:candidate -ec 'cd /app; yarn list --json; /opt/certbot/bin/python -m pip freeze; dpkg-query -W' > evidence/runtime-packages.txt
+      - name: Scan candidate filesystem
+        run: |
+          set -Eeuo pipefail
+          docker save npmi-security:candidate -o /tmp/npmi-security.tar
+          docker run --rm -v /tmp/npmi-security.tar:/scan/image.tar:ro ghcr.io/aquasecurity/trivy:0.77.0 image --input /scan/image.tar --scanners vuln --format json --timeout 30m > evidence/trivy.json
+          jq -e '.Results | type=="array"' evidence/trivy.json
+          jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL" or .Severity=="HIGH") | {id:.VulnerabilityID,package:.PkgName,installed:.InstalledVersion,fixed:.FixedVersion,severity:.Severity}]' evidence/trivy.json > evidence/high-critical.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npmi-security-${{ matrix.arch }}
+          path: evidence/

@@ -38,7 +38,7 @@ const installPlugin = async (pluginKey) => {
 				.join(" ")
 		: "";
 
-	const cmd = `. /opt/certbot/bin/activate && pip install --no-cache-dir ${quotedDeps} '${plugin.package_name}${plugin.version}' && deactivate`;
+	const cmd = `. /opt/certbot/bin/activate && pip install --no-cache-dir --constraint /app/certbot/security-constraints.txt ${quotedDeps} '${plugin.package_name}${plugin.version}' && deactivate`;
 	return utils
 		.exec(cmd, { env })
 		.then((result) => {

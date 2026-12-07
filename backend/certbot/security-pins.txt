@@ -1,0 +1,7 @@
+certifi==2026.10.18
+cryptography==50.0.0
+filelock==4.2.1
+soupsieve==4.0.0
+msgpack==1.2.3
+urllib3==2.8.0
+setuptools==78.1.1
