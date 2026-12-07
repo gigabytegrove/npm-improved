@@ -1,6 +1,7 @@
 # Minimum secure versions for dynamically installed Certbot DNS plugins.
 certifi>=2026.10.18
-cryptography>=50.0.0
+cryptography>=50.0.2
+pyOpenSSL>=26.5.1
 filelock>=4.2.1
 soupsieve>=4.0.0
 msgpack>=1.2.3

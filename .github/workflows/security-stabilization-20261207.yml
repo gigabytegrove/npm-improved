@@ -37,6 +37,16 @@ jobs:
           docker run --rm --entrypoint /bin/bash npmi-security:candidate -ec 'cd /app; /opt/certbot/bin/python -m pip check; nginx -v; /usr/local/libexec/npm-improved/assert-post-quantum-tls'
           mkdir -p evidence
           docker run --rm --entrypoint /bin/bash npmi-security:candidate -ec 'cd /app; yarn list --json; /opt/certbot/bin/python -m pip freeze; dpkg-query -W' > evidence/runtime-packages.txt
+      - name: Run complete existing backend regression suite in a disposable container
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --entrypoint /bin/bash -v "$PWD/docker/Dockerfile:/docker/Dockerfile:ro" npmi-security:candidate -ec '
+            cd /app
+            ln -s /app /backend
+            mkdir -p /docker/rootfs
+            ln -s /etc /docker/rootfs/etc
+            node --test --test-concurrency=1 test/*.test.js
+          '
       - name: Scan candidate filesystem
         run: |
           set -Eeuo pipefail
