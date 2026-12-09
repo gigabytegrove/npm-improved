@@ -192,6 +192,7 @@ export function getKnownScannerPolicy() {
   return {
     enabled: owned.length > 0,
     active_signatures: owned.length,
+    manual_signatures: all.filter(row => row.type === "user_agent" && row.note !== "Known scanner signature (opt-in)" && SCANNER_UA_SIGNATURES.includes(row.target)).length,
     available_signatures: SCANNER_UA_SIGNATURES.length,
     signatures: [...SCANNER_UA_SIGNATURES],
     enforcement: "nginx-per-request",

@@ -159,7 +159,13 @@ export interface NodeBlockAudit {
   operator: string;
   occurredAt: number;
 }
-export async function getNodeBlocks(): Promise<{rules: NodeBlockRule[]; audit: NodeBlockAudit[]}> {
+export interface ScannerPolicy {
+  enabled:boolean; activeSignatures:number; availableSignatures:number; manualSignatures:number; enforcement:string;
+}
+export async function setScannerPolicy(enabled:boolean):Promise<ScannerPolicy> {
+  return api.put({url:"/analytics/blocks/scanner-policy",data:{enabled}});
+}
+export async function getNodeBlocks(): Promise<{rules: NodeBlockRule[]; audit: NodeBlockAudit[]; scannerPolicy: ScannerPolicy}> {
   return api.get({ url: "/analytics/blocks" });
 }
 export async function addNodeBlock(type: NodeBlockRule["type"], target: string, note = ""): Promise<NodeBlockRule> {
@@ -308,4 +314,13 @@ export interface HostTrafficIntelligence {
 }
 export async function getHostTrafficIntelligence(source: number, minutes: LiveMinutes): Promise<HostTrafficIntelligence> {
   return api.get({ url: "/analytics/node/hosts/" + source + "/live", params: { minutes } });
+}
+
+export interface StreamSession {
+  id:number;streamId:number;at:string;protocol:"TCP"|"UDP";status:number;
+  bytesSent:number;bytesReceived:number;durationMs:number|null;
+  clientIp:string|null;clientPort:number|null;listenPort:number|null;upstreamAddr:string|null;
+}
+export async function getNodeStreamSessions(hours:NodeHours,streamId:number|null,ip:string,offset:number):Promise<{total:number;limit:number;offset:number;entries:StreamSession[]}> {
+  return api.get({url:"/analytics/node/streams/sessions",params:{hours,offset,limit:50,...(streamId!==null?{streamId}:{}),...(ip?{ip}:{})}});
 }

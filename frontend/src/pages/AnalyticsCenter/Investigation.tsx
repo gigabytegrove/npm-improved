@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  addNodeBlock, deleteNodeBlock, enableNodeScannerPreset, getNodeBlocks,
+  addNodeBlock, deleteNodeBlock, setScannerPolicy, getNodeBlocks,
   type NodeBlockRule, type NodeReport,
 } from "src/api/backend";
 
@@ -63,12 +63,12 @@ export default function NodeInvestigation({
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
-  const enableScanners = async () => {
-    if (!window.confirm("Enable blocks for common scanner user-agent signatures on this node? These are claimed user agents and may be spoofed; legitimate scanning may also be blocked.")) return;
+  const changeScanners = async (enabled:boolean) => {
+    if (!window.confirm(enabled ? "Enable known scanner signature blocking? Legitimate scans may also match." : "Remove preset scanner blocks? Manual blocks remain.")) return;
     setBusy(true); setError(""); setMessage("");
     try {
-      const result = await enableNodeScannerPreset();
-      setMessage(count(result.added) + " known scanner signatures activated.");
+      await setScannerPolicy(enabled);
+      setMessage(enabled ? "Scanner preset updated." : "Scanner preset removed; manual rules retained.");
       await blockRules.refetch();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -182,10 +182,17 @@ export default function NodeInvestigation({
         <div className="d-flex flex-wrap gap-2 mt-3">
           <button type="button" className="btn btn-danger" disabled={busy || !target.trim()}
             onClick={() => void apply()}>Block on this node</button>
-          <button type="button" className="btn btn-outline-secondary" disabled={busy}
-            onClick={() => void enableScanners()}>Enable known scanner signature blocking</button>
+          <button type="button" className="btn btn-outline-secondary" disabled={busy || !blockRules.data?.scannerPolicy || blockRules.isError}
+            onClick={() => void changeScanners(!blockRules.data?.scannerPolicy.enabled)}>
+            {blockRules.data?.scannerPolicy.enabled ? "Disable automatic scanner blocking" : "Enable automatic scanner blocking"}
+          </button>
         </div>
-        <div className="text-secondary small mt-2">Known-scanner blocking is opt-in. It matches scanner user-agent signatures; it does not prove a request was malicious.</div>
+        <div className="text-secondary small mt-2" role="status">
+          {blockRules.data?.scannerPolicy ? (blockRules.data.scannerPolicy.enabled ? "Preset active" : "Preset off") + " · " +
+            blockRules.data.scannerPolicy.activeSignatures + "/" + blockRules.data.scannerPolicy.availableSignatures +
+            " preset signatures · " + blockRules.data.scannerPolicy.manualSignatures + " matching manual blocks" : "Scanner policy unavailable"}.
+          Nginx checks active signatures on every HTTP request. A match does not prove malicious activity.
+        </div>
       </div>
     </div>
     <div className="card mb-3">

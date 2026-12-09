@@ -29,3 +29,8 @@ test("scanner preset is explicit and excludes legitimate crawlers", () => {
   assert.ok(!SCANNER_UA_SIGNATURES.includes("googlebot"));
   assert.ok(!SCANNER_UA_SIGNATURES.includes("bingbot"));
 });
+
+test("zero-prefix aliases cannot block all network traffic",()=> {
+  assert.throws(()=>validateBlockTarget("ip","0.0.0.0/00"),RangeError);
+  assert.throws(()=>validateBlockTarget("ip","::/000"),RangeError);
+});
