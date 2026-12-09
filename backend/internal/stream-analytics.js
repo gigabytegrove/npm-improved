@@ -239,7 +239,8 @@ export function getNodeStreamSessions({hours=24,streamId=null,clientIp=null,limi
     throw new RangeError("Invalid source IP");
   const retained=getAnalyticsRetention();
   if(Number(hours)>retained.rawDays*24) throw new RangeError("Individual stream sessions outside retained raw history");
-  const filter=["occurred_at >= ?"],values=[Math.floor(Date.now()/1000)-Number(hours)*3600];
+  const filter=["occurred_at >= ?"];
+  const values=[Math.floor(Date.now()/1000)-Number(hours)*3600];
   if(streamId!==null) {filter.push("stream_id=?");values.push(Number(streamId));}
   if(clientIp!==null) {filter.push("client_ip=?");values.push(clientIp);}
   const condition=filter.join(" AND ");

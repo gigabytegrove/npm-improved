@@ -73,8 +73,8 @@ export default function StreamsPage() {
               <div className="card-footer d-flex justify-content-between align-items-center">
                 <span>{formatNumber(history.data.total)} matching sessions</span>
                 <div className="btn-group">
-                  <button className="btn btn-sm btn-outline-secondary" disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-50))}>Previous</button>
-                  <button className="btn btn-sm btn-outline-secondary" disabled={offset+50>=history.data.total||offset>=10000} onClick={()=>setOffset(offset+50)}>Next</button>
+                  <button type="button" className="btn btn-sm btn-outline-secondary" disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-50))}>Previous</button>
+                  <button type="button" className="btn btn-sm btn-outline-secondary" disabled={offset+50>=history.data.total||offset>=10000} onClick={()=>setOffset(offset+50)}>Next</button>
                 </div>
               </div>
             </>:null}
