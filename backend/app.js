@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import bodyParser from "body-parser";
 import compression from "compression";
 import express from "express";
@@ -46,6 +47,8 @@ app.use((_, res, next) => {
 	res.set({
 		"X-XSS-Protection": "1; mode=block",
 		"X-Content-Type-Options": "nosniff",
+		"Referrer-Policy": "no-referrer",
+		"X-Permitted-Cross-Domain-Policies": "none",
 		"X-Frame-Options": x_frame_options,
 		"Cache-Control": "no-cache, no-store, max-age=0, must-revalidate",
 		Pragma: "no-cache",
@@ -60,10 +63,18 @@ app.use("/", mainRoutes);
 // production error handler
 // no stacktraces leaked to user
 app.use((err, req, res, _) => {
+	const requestId = randomUUID();
+	const isProxyHostRequest = /(?:^|\/)nginx\/proxy-hosts(?:\/|$)/.test(req.originalUrl?.split("?")[0] || "");
+	const safeMessage = err.public
+		? err.message
+		: isProxyHostRequest
+			? `Proxy host operation failed on the server. Check the application logs using reference ${requestId}.`
+			: "Internal Error";
 	const payload = {
 		error: {
 			code: err.status || 500,
-			message: err.public ? err.message : "Internal Error",
+			message: safeMessage,
+			request_id: requestId,
 		},
 	};
 
@@ -71,11 +82,15 @@ app.use((err, req, res, _) => {
 		payload.error.message_i18n = err.message_i18n;
 	}
 
-	if (isDebugMode() || (req.baseUrl + req.path).includes("nginx/certificates")) {
+	if (isDebugMode() && process.env.NPM_ALLOW_DEBUG_ERROR_DETAILS === "true") {
 		payload.debug = {
 			stack: typeof err.stack !== "undefined" && err.stack ? err.stack.split("\n") : null,
 			previous: err.previous,
 		};
+	}
+
+	if (isProxyHostRequest) {
+		logger.warn(`Proxy host API error [${requestId}] ${req.method} ${req.originalUrl?.split("?")[0] || req.path}: ${err.message}`);
 	}
 
 	// Not every error is worth logging - but this is good for now until it gets annoying.

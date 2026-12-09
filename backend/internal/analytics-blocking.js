@@ -24,7 +24,7 @@ export function validateBlockTarget(type, input) {
       throw new RangeError("Enter an IPv4/IPv6 address or CIDR");
     if (mask !== undefined && Number(mask) > (family === 4 ? 32 : 128))
       throw new RangeError("Invalid CIDR prefix");
-    if (mask === "0") throw new RangeError("A zero-prefix network block is not permitted");
+    if (mask !== undefined && Number(mask) === 0) throw new RangeError("A zero-prefix network block is not permitted");
     return mask === undefined ? ip : `${ip}/${Number(mask)}`;
   }
   if (type === "user_agent") {
@@ -99,7 +99,7 @@ function activate(rules) {
 export function initializeNodeBlocking() { activate(listNodeBlockRules()); }
 export function addNodeBlockRule({ type, target, note = "", operator }) {
   const normalized = validateBlockTarget(type, target);
-  if (typeof note !== "string" || note.length > 256 || containsControl(note))
+  if (typeof note !== "string" || note.length > 256 || containsControl(note) || note === "Known scanner signature (opt-in)")
     throw new RangeError("Invalid rule note");
   if (!/^[0-9]{1,12}$/.test(String(operator || "")))
     throw new RangeError("Invalid administrator");

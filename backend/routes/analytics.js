@@ -1,19 +1,21 @@
 import express from "express";
+import { getNodeProfile } from "../internal/analytics-profiles.js";
+import { getHostTrafficIntelligence } from "../internal/host-traffic-intelligence.js";
 import os from "node:os";
+import { getServingNodeHostname } from "../lib/node-identity.js";
 import jwtdecode from "../lib/express/jwt-decode.js";
-import { addNodeBlockRule, deleteNodeBlockRule, listNodeBlockRules, getNodeBlockAudit, enableKnownScannerBlocking, getKnownScannerPolicy, setKnownScannerPolicy } from "../internal/analytics-blocking.js";
+import { addNodeBlockRule, deleteNodeBlockRule, listNodeBlockRules, getNodeBlockAudit, enableKnownScannerBlocking } from "../internal/analytics-blocking.js";
 import internalProxyHost from "../internal/proxy-host.js";
 import internalRedirectionHost from "../internal/redirection-host.js";
 import internalDeadHost from "../internal/dead-host.js";
 import internalStream from "../internal/stream.js";
-import { getNodeStreamAnalytics, getNodeStreamSessions } from "../internal/stream-analytics.js";
+import { getNodeStreamAnalytics } from "../internal/stream-analytics.js";
 import internalInstanceSync from "../internal/instance-sync.js";
 import {
   exportNodeAnalyticsCsv,
   getNodeAnalytics,
   getNodeAnalyticsRequests,
-  getNodeClientProfile,
-  getNodeAgentProfile,
+  getNodeDimension,
   parseNodeFilters,
 } from "../internal/node-analytics.js";
 
@@ -42,6 +44,7 @@ const reportFilters = (query) => ({
   ip: query.ip,
   user_agent: query.user_agent,
   bot: query.bot,
+  path: query.path,
   connection_id: query.connection_id,
 });
 
@@ -73,6 +76,7 @@ router.get("/node", async (req, res, next) => {
         })),
       },
       node: {
+        hostname: getServingNodeHostname(),
         name: sync.nodeName || os.hostname(),
         id: sync.nodeId || null,
         role: sync.enabled ? sync.role : "standalone",
@@ -96,31 +100,18 @@ router.get("/node", async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.get("/node/agent", async (req, res, next) => {
+/**
+ * Short-window, source-scoped live investigation. The same admin-level
+ * authorization as node reports prevents exposure of other users' hosts.
+ */
+router.get("/node/hosts/:source/live", async (req, res, next) => {
   try {
     await authorize(res);
-    res.status(200).send(getNodeAgentProfile(req.query.user_agent, reportFilters(req.query)));
-  } catch (err) { next(err); }
-});
-
-router.get("/node/streams/sessions", async (req, res, next) => {
-  try {
-    await authorize(res);
-    res.status(200).send(getNodeStreamSessions({
-      hours:req.query.hours === undefined ? 24 : Number(req.query.hours),
-      streamId:req.query.stream_id === undefined ? null : Number(req.query.stream_id),
-      clientIp:req.query.ip || null,
-      limit:req.query.limit === undefined ? 50 : Number(req.query.limit),
-      offset:req.query.offset === undefined ? 0 : Number(req.query.offset),
-    }));
-  } catch(err) {next(err);}
-});
-
-router.get("/node/client", async (req, res, next) => {
-  try {
-    await authorize(res);
-    const report = getNodeClientProfile(req.query.ip, reportFilters(req.query));
-    res.status(200).send(report);
+    const source = Number(req.params.source);
+    const minutes = req.query.minutes === undefined ? 15 : Number(req.query.minutes);
+    if (req.params.source.trim() !== String(source) || !Number.isSafeInteger(minutes))
+      throw new RangeError("Invalid traffic window or analytics source");
+    res.status(200).send(getHostTrafficIntelligence(source, minutes));
   } catch (err) { next(err); }
 });
 
@@ -131,6 +122,27 @@ router.get("/node/requests", async (req, res, next) => {
     const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
     const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
     res.status(200).send(getNodeAnalyticsRequests(filters, limit, offset));
+  } catch (err) { next(err); }
+});
+
+router.get("/node/dimensions/:kind", async (req, res, next) => {
+  try {
+    await authorize(res);
+    res.status(200).send(getNodeDimension(req.params.kind, reportFilters(req.query), {
+      search: req.query.search || "",
+      limit: req.query.limit === undefined ? 50 : Number(req.query.limit),
+      offset: req.query.offset === undefined ? 0 : Number(req.query.offset),
+    }));
+  } catch (err) { next(err); }
+});
+
+router.get("/node/profiles/:kind", async (req, res, next) => {
+  try {
+    await authorize(res);
+    const kind = req.params.kind;
+    if (!["ips", "user-agents"].includes(kind)) throw new RangeError("Unsupported profile");
+    const value = req.query.value;
+    res.status(200).send(getNodeProfile(kind, value, reportFilters(req.query)));
   } catch (err) { next(err); }
 });
 
@@ -182,20 +194,6 @@ router.delete("/blocks/:id", async (req, res, next) => {
     res.status(200).send(deleteNodeBlockRule(id, operator));
   } catch (err) { next(err); }
 });
-router.get("/blocks/scanner-policy", async (_req, res, next) => {
-  try {
-    await authorize(res);
-    res.status(200).send(getKnownScannerPolicy());
-  } catch (err) { next(err); }
-});
-router.put("/blocks/scanner-policy", async (req, res, next) => {
-  try {
-    await authorizeWrite(res);
-    const operator = res.locals.access.token.getUserId(1);
-    res.status(200).send(setKnownScannerPolicy(req.body?.enabled, operator));
-  } catch (err) { next(err); }
-});
-
 router.post("/blocks/scanner-presets", async (_req, res, next) => {
   try {
     await authorizeWrite(res);

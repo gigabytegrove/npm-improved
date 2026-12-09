@@ -9,6 +9,7 @@ export interface NodeFilters {
   ip?: string | null;
   userAgent?: string | null;
   bot?: string | null;
+  path?: string | null;
   connectionId?: string | null;
 }
 export interface NodeBreakdown {
@@ -30,7 +31,7 @@ export interface NodeHost {
 }
 export interface NodeReport {
   scope: "local-node";
-  node: { name: string; id: string | null; role: string; version: string | null };
+  node: { hostname: string | null; name: string; id: string | null; role: string; version: string | null };
   hours: NodeHours;
   filters: { hostId: number | null; statusClass: HttpStatusClass | null };
   accuracy: "raw-events" | "hourly-rollup";
@@ -125,6 +126,7 @@ export async function getNodeAnalyticsRequests(
     ...(filters.ip ? { ip: filters.ip } : {}),
     ...(filters.userAgent ? { userAgent: filters.userAgent } : {}),
     ...(filters.bot ? { bot: filters.bot } : {}),
+    ...(filters.path ? { path: filters.path } : {}),
     ...(filters.connectionId ? { connectionId: filters.connectionId } : {}),
   }});
 }
@@ -136,6 +138,7 @@ export async function exportNodeAnalytics(filters: NodeFilters): Promise<void> {
     ...(filters.ip ? { ip: filters.ip } : {}),
     ...(filters.userAgent ? { userAgent: filters.userAgent } : {}),
     ...(filters.bot ? { bot: filters.bot } : {}),
+    ...(filters.path ? { path: filters.path } : {}),
     ...(filters.connectionId ? { connectionId: filters.connectionId } : {}),
   } }, "npmi-node-analytics.csv");
 }
@@ -169,76 +172,140 @@ export async function enableNodeScannerPreset(): Promise<{added: number}> {
   return api.post({ url: "/analytics/blocks/scanner-presets", data: {} });
 }
 
-export interface ClientDimension {
-  value: string | number | null;
+export type NodeDimensionKind = "ips" | "user-agents" | "bots";
+export interface NodeDimensionRow {
+  value: string;
   requests: number;
+  bytesOut: number;
+  errors: number;
+  serverErrors: number;
+  blocked: number;
+  routes: number;
   firstSeen: string;
   lastSeen: string;
 }
-export interface NodeClientProfile {
-  ip: string; scope: "local-node"; hours: NodeHours;
-  requests: number;firstSeen:string|null;lastSeen:string|null;
-  activeRoutes:number;distinctUserAgents:number;bytesOut:number;
-  clientErrors:number;serverErrors:number;denied:number;
-  trend:Array<{at:string;requests:number;errors:number;blocked:number}>;
-  routes:ClientDimension[];
-  userAgents:ClientDimension[];
-  botClasses:ClientDimension[];
-  methods:ClientDimension[];
-  statusCodes:ClientDimension[];
-  paths:ClientDimension[];
-  limitations:string;
+export interface NodeDimensionReport {
+  kind: NodeDimensionKind;
+  hours: NodeHours;
+  total: number;
+  limit: number;
+  offset: number;
+  search: string;
+  rawUnavailable: boolean;
+  entries: NodeDimensionRow[];
 }
-export async function getNodeClientProfile(ip:string,filters:NodeFilters):Promise<NodeClientProfile> {
-  return api.get({url:"/analytics/node/client",params:{
-    ip,hours:filters.hours,...(filters.hostId ? {hostId:filters.hostId}:{}),
+export async function getNodeDimension(
+  kind: NodeDimensionKind, filters: NodeFilters, search = "", offset = 0,
+): Promise<NodeDimensionReport> {
+  return api.get({ url: `/analytics/node/dimensions/${kind}`, params: {
+    hours: filters.hours,
+    ...(filters.hostId ? { hostId: filters.hostId } : {}),
+    ...(filters.statusClass ? { statusClass: filters.statusClass } : {}),
+    search,
+    offset,
+    limit: 50,
   }});
 }
 
-export interface NodeAgentProfile {
-  userAgent:string;scope:"local-node";hours:NodeHours;requests:number;
-  uniqueIps:number;routes:number;errors:number;blocked:number;
-  firstSeen:string|null;lastSeen:string|null;
-  timeline:Array<{at:string;requests:number;errors:number;blocked:number}>;
-  ips:ClientDimension[];routeBreakdown:ClientDimension[];
-  paths:ClientDimension[];botClasses:ClientDimension[];
-  statusCodes:ClientDimension[];limitations:string;
+export interface NodeProfileDimension {
+  label: string;
+  requests: number;
+  bytesOut: number;
+  firstSeen: string;
+  lastSeen: string;
 }
-export async function getNodeAgentProfile(userAgent:string, filters:NodeFilters):Promise<NodeAgentProfile>{
-  return api.get({url:"/analytics/node/agent",params:{
-    userAgent,hours:filters.hours,...(filters.hostId?{hostId:filters.hostId}:{}),
+export interface NodeProfile {
+  kind: "ips" | "user-agents";
+  value: string;
+  hours: NodeHours;
+  rawUnavailable: boolean;
+  requests: number;
+  bytesOut: number;
+  bytesIn: number;
+  errors: number;
+  serverErrors: number;
+  blocked: number;
+  routeCount: number;
+  ipCount: number;
+  agentCount: number;
+  connections: number;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  averageMs: number | null;
+  timeline: Array<{ at: string; requests: number; bytesOut: number; errors: number; blocked: number }>;
+  routes: NodeProfileDimension[];
+  domains: NodeProfileDimension[];
+  methods: NodeProfileDimension[];
+  statuses: NodeProfileDimension[];
+  bots: NodeProfileDimension[];
+  paths: NodeProfileDimension[];
+  connectionsList: NodeProfileDimension[];
+  relatedIps: NodeProfileDimension[];
+  relatedAgents: NodeProfileDimension[];
+}
+export async function getNodeProfile(kind: "ips" | "user-agents", value: string, filters: NodeFilters): Promise<NodeProfile> {
+  return api.get({ url: `/analytics/node/profiles/${kind}`, params: {
+    value, hours: filters.hours,
+    ...(filters.hostId !== null && filters.hostId !== undefined ? { hostId: filters.hostId } : {}),
+    ...(filters.statusClass ? { statusClass: filters.statusClass } : {}),
   }});
 }
 
-export interface StreamSession {
-  id:number;streamId:number;occurredAt:number;at:string;
-  protocol:"TCP"|"UDP";status:number;bytesSent:number;bytesReceived:number;
-  durationMs:number|null;clientIp:string|null;clientPort:number|null;
-  listenPort:number|null;upstreamAddr:string|null;
+// Near-real-time, single-route traffic investigation. The server returns
+// sanitized retained events only; it never invokes a blocking operation.
+export type LiveMinutes = 5 | 15 | 60;
+export interface HostClientSignal {
+  value: string;
+  requests: number;
+  probeRequests: number;
+  notFound: number;
+  clientErrors: number;
+  serverErrors: number;
+  blocked: number;
+  bytesOut: number;
+  firstSeen: number;
+  lastSeen: number;
+  signals: string[];
+  priority: "high" | "review" | "none";
 }
-export interface NodeStreamSessions {
-  total:number;limit:number;offset:number;entries:StreamSession[];
+export interface HostLiveRequest {
+  id: number;
+  at: string;
+  method: string;
+  path: string;
+  status: number;
+  clientIp: string | null;
+  userAgent: string | null;
+  botClass: string | null;
+  blockReason: string | null;
+  bytesOut: number;
+  requestId: string | null;
+  connectionId: string | null;
 }
-export async function getNodeStreamSessions(args:{
-  hours:NodeHours;streamId?:number|null;ip?:string|null;offset?:number;
-}):Promise<NodeStreamSessions> {
-  return api.get({url:"/analytics/node/streams/sessions",params:{
-    hours:args.hours,limit:50,offset:args.offset||0,
-    ...(args.streamId!==null&&args.streamId!==undefined?{streamId:args.streamId}:{}),
-    ...(args.ip?{ip:args.ip}:{}),
-  }});
+export interface HostTrafficIntelligence {
+  scope: "local-node";
+  hostId: number;
+  minutes: LiveMinutes;
+  sampledAt: string;
+  latestRequestAt: string | null;
+  lastIngestedAt: string | null;
+  collectorIntervalSeconds: number;
+  accuracy: "ingested-completed-requests";
+  requests: number;
+  bytesOut: number;
+  clientErrors: number;
+  serverErrors: number;
+  blocked: number;
+  uniqueIps: number;
+  timeline: Array<{ at: string; requests: number; bytesOut: number; errors: number }>;
+  paths: Array<{ label: string; requests: number; errors: number; probes: number }>;
+  browsers: Array<{ label: string; requests: number }>;
+  suspiciousIps: HostClientSignal[];
+  suspiciousAgents: HostClientSignal[];
+  recent: HostLiveRequest[];
+  geography: { available: boolean; reason: string };
+  limitations: { attribution: string; detection: string; enforcement: string };
 }
-
-export interface ScannerPolicy {
-  enabled: boolean;
-  activeSignatures: number;
-  availableSignatures: number;
-  signatures: string[];
-  enforcement: "nginx-per-request";
-}
-export async function getScannerPolicy(): Promise<ScannerPolicy> {
-  return api.get({url:"/analytics/blocks/scanner-policy"});
-}
-export async function setScannerPolicy(enabled:boolean): Promise<ScannerPolicy> {
-  return api.put({url:"/analytics/blocks/scanner-policy",data:{enabled}});
+export async function getHostTrafficIntelligence(source: number, minutes: LiveMinutes): Promise<HostTrafficIntelligence> {
+  return api.get({ url: "/analytics/node/hosts/" + source + "/live", params: { minutes } });
 }

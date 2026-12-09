@@ -11,10 +11,13 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 PROGRAMS = (
@@ -30,11 +33,48 @@ MAX_PACKAGE_BYTES = 1024 * 1024
 
 
 def fetch(url):
-    with urlopen(url, timeout=20) as response:
-        result = response.read(MAX_PACKAGE_BYTES + 1)
-    if len(result) > MAX_PACKAGE_BYTES:
-        raise ValueError("Native updater asset exceeds the size limit")
-    return result
+    """Retry temporary host-side resolver/network failures without hiding them."""
+    for attempt in range(3):
+        try:
+            with urlopen(url, timeout=20) as response:
+                result = response.read(MAX_PACKAGE_BYTES + 1)
+            if len(result) > MAX_PACKAGE_BYTES:
+                raise ValueError("Native updater asset exceeds the size limit")
+            return result
+        except HTTPError as error:
+            if attempt == 2 or error.code not in (429, 500, 502, 503, 504):
+                raise
+        except (URLError, TimeoutError):
+            if attempt == 2:
+                raise
+        time.sleep((2, 5)[attempt])
+
+
+def explain_maintenance_error(error):
+    """Provide actionable operator status without exposing raw download URLs."""
+    reason = error.reason if isinstance(error, URLError) else error
+    if isinstance(reason, socket.gaierror) or (
+        isinstance(error, URLError) and
+        ("name resolution" in str(reason).lower() or
+         "temporary failure in name resolution" in str(reason).lower())
+    ):
+        return (
+            "The Docker host cannot resolve GitHub or its configured proxy through DNS. "
+            "The NPMi application keeps running, but native host updater maintenance "
+            "will retry after host DNS recovers. Check DNS on the Docker host."
+        )
+    if isinstance(error, HTTPError):
+        return (
+            f"GitHub release download returned HTTP {error.code}. "
+            "The NPMi application keeps running; native updater maintenance "
+            "will retry on its next scheduled run."
+        )
+    if isinstance(error, (URLError, TimeoutError)):
+        return (
+            "The Docker host could not reach the GitHub release downloads. "
+            "The NPMi application keeps running; check host networking and try again."
+        )
+    return str(error)
 
 
 def verify_and_extract(version, checksum_text, package, dest):
@@ -53,8 +93,10 @@ def verify_and_extract(version, checksum_text, package, dest):
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as archive:
         members = archive.getmembers()
         found = {member.name for member in members}
-        if found != set(PROGRAMS) or any(not member.isfile() for member in members):
+        if len(members) != len(PROGRAMS) or found != set(PROGRAMS) or any(not member.isfile() for member in members):
             raise ValueError("Host updater package has unexpected paths or entries")
+        if sum(member.size for member in members) > MAX_PACKAGE_BYTES:
+            raise ValueError("Host updater archive expands beyond its size limit")
         for member in members:
             value = archive.extractfile(member)
             if value is None or member.size > MAX_PACKAGE_BYTES:
@@ -116,7 +158,7 @@ def newer_than(version, current):
         map(int, current.split("."))) if VERSION_PATTERN.fullmatch(current) else True
 
 
-def maintain(root, version, downloader=fetch):
+def maintain(root, version, downloader=fetch, force=False):
     root = Path(root).resolve()
     if not VERSION_PATTERN.fullmatch(version):
         raise ValueError("Untrusted or unsupported requested release version")
@@ -124,7 +166,9 @@ def maintain(root, version, downloader=fetch):
     if ready.get("mode") != "native-host-service" or ready.get("project_dir") != str(root):
         raise ValueError("Host updater is not initialized for this project")
     current = ready.get("component_version", "0.0.0")
-    if not newer_than(version, current):
+    if current != "0.0.0" and VERSION_PATTERN.fullmatch(current) and newer_than(current, version):
+        raise ValueError("Native host updater downgrade is not permitted")
+    if not force and not newer_than(version, current):
         return False
     base = f"{RELEASE_BASE}/v{version}"
     asset = f"npm-improved-v{version}-host-updater.tar.gz"
@@ -149,13 +193,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("project")
     parser.add_argument("--version", default=None)
+    parser.add_argument("--force", action="store_true", help="Reapply verified updater assets for the installed version")
     args = parser.parse_args()
     root = Path(args.project).resolve()
     version = args.version or app_version(root)
     try:
-        changed = maintain(root, version)
+        changed = maintain(root, version, force=args.force)
     except Exception as error:
-        message = f"Host updater maintenance: {error}"
+        message = f"Host updater maintenance: {explain_maintenance_error(error)}"
         print(message, file=sys.stderr)
         status = root / "data/host-updater-maintenance.json"
         if status.parent.is_dir():
@@ -163,17 +208,22 @@ def main():
                 mode="w", dir=status.parent, prefix=".maintenance-", delete=False
             ) as handle:
                 json.dump({"status": "failed", "target_version": version,
-                           "error": str(error)}, handle)
+                           "error": explain_maintenance_error(error)}, handle)
                 handle.write("\n")
                 temporary = Path(handle.name)
-            temporary.chmod(0o644)
+            temporary.chmod(0o600)
             temporary.replace(status)
         return 1
     status = root / "data/host-updater-maintenance.json"
     if status.parent.is_dir():
-        status.write_text(json.dumps(
-            {"status": "current", "target_version": version, "updated": changed}
-        ) + "\n", encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=status.parent, prefix=".maintenance-", delete=False
+        ) as handle:
+            json.dump({"status": "current", "target_version": version, "updated": changed}, handle)
+            handle.write("\n")
+            temporary = Path(handle.name)
+        temporary.chmod(0o600)
+        temporary.replace(status)
     print(f"Native updater {'refreshed' if changed else 'current'} at {version}")
     return 0
 

@@ -28,7 +28,7 @@ router
 	.get(async (req, res, _next) => {
 		try {
 			const refresh = req.query.refresh === "1" || req.query.refresh === "true";
-			const data = await internalRemoteVersion.get(refresh);
+			const data = await internalRemoteVersion.get(refresh, req.query.channel || "stable");
 			res.status(200).send(data);
 		} catch (error) {
 			debug(logger, `${req.method.toUpperCase()} ${req.path}: ${error}`);
@@ -59,7 +59,16 @@ router
 		try {
 			await res.locals.access.can("settings:get");
 			const refresh = req.query.refresh === "1" || req.query.refresh === "true";
-			const release = await internalRemoteVersion.get(refresh);
+			// Progress is local and must not depend on GitHub availability.
+			let releaseError = null;
+			let release;
+			try {
+				release = await internalRemoteVersion.get(refresh);
+			} catch (error) {
+				releaseError = error instanceof Error ? error.message : "Release check unavailable";
+				release = internalRemoteVersion.unavailable();
+				debug(logger, `Remote version unavailable: ${releaseError}`);
+			}
 			await internalUpdateManager.reconcileAudit().catch((err) => {
 				debug(logger, `Update audit reconciliation failed: ${err}`);
 			});
@@ -71,6 +80,7 @@ router
 			const sync = await internalInstanceSync.getStatus();
 			res.status(200).send({
 				release,
+				release_error: releaseError,
 				capabilities: internalUpdateManager.capabilities(),
 				coordination: {
 					instance_sync_enabled: Boolean(sync.enabled),
@@ -85,8 +95,36 @@ router
 	})
 	.post(async (req, res, next) => {
 		try {
-			const release = await internalRemoteVersion.get(true);
+			const release = await internalRemoteVersion.get(true, req.body?.channel || "stable");
 			const result = await internalUpdateManager.startUpdate(
+				res.locals.access,
+				release,
+				req.body?.password,
+			);
+			res.status(202).send(result);
+		} catch (err) {
+			debug(logger, `${req.method.toUpperCase()} ${req.path}: ${err}`);
+			next(err);
+		}
+	});
+
+/**
+ * POST /api/version/update/reinstall
+ *
+ * Re-fetch the latest published stable GitHub release. Reinstalling the same
+ * semantic version is intentional and still requires administrator password,
+ * safety checks and the native host updater's health/rollback protections.
+ */
+router
+	.route("/update/reinstall")
+	.options((_, res) => {
+		res.sendStatus(204);
+	})
+	.all(jwtdecode())
+	.post(async (req, res, next) => {
+		try {
+			const release = await internalRemoteVersion.get(true);
+			const result = await internalUpdateManager.reinstallRelease(
 				res.locals.access,
 				release,
 				req.body?.password,

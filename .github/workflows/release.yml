@@ -7,6 +7,7 @@ on:
     paths:
       - ".version"
       - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -61,12 +62,23 @@ jobs:
           fi
 
           TAG="v${VERSION}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            RELEASE_EXISTS=true
-          else
-            RELEASE_EXISTS=false
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "$GITHUB_REF" != "refs/heads/develop" ]]; then
+            echo "Manual stable release publication must run from develop." >&2
+            exit 1
           fi
-
+          # Distinguish an absent release (HTTP 404) from an API/network error.
+          # Fail closed on ambiguous GitHub API failures.
+          status="$(gh api -i "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2>&1 | head -n 1 || true)"
+          if [[ "$status" =~ ^HTTP/[0-9.]+[[:space:]]404([[:space:]]|$) ]]; then
+            : # Verified not found
+          elif [[ "$status" =~ ^HTTP/[0-9.]+[[:space:]]200([[:space:]]|$) ]]; then
+            echo "Release $TAG already exists; refusing to replace its artifacts." >&2
+            exit 1
+          else
+            echo "Unable to verify release absence: $status" >&2
+            exit 1
+          fi
+          RELEASE_EXISTS=false
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
@@ -75,6 +87,22 @@ jobs:
       - name: Existing release
         if: steps.version.outputs.release_exists == 'true'
         run: echo "v${{ steps.version.outputs.version }} already exists; no release work is required."
+
+      - name: Validate native updater and release security contracts
+        if: steps.version.outputs.release_exists != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
+          python3 -m py_compile scripts/host-update-dispatch.py scripts/host-update-maintenance.py
+          bash -n scripts/install-host-updater scripts/audit-deployment-security
+          sh -n scripts/update-handoff.sh
+          python3 scripts/ci/check-release-contract.py
+          node --check backend/app.js
+          node --check backend/internal/update-manager.js
+          node --check backend/internal/disaster-recovery.js
+          node --check backend/lib/npmx-snapshot-audit.js
+          node --test backend/test/npmx-snapshot-audit.test.js
 
       - name: Set up QEMU
         if: steps.version.outputs.release_exists != 'true'
@@ -99,6 +127,8 @@ jobs:
           context: .
           file: docker/Dockerfile
           push: true
+          provenance: mode=max
+          sbom: true
           platforms: linux/amd64,linux/arm64
           tags: |
             ghcr.io/gigabytegrove/npm-improved:v${{ steps.version.outputs.version }}
@@ -140,6 +170,7 @@ jobs:
           for ARCH in amd64 arm64; do
             ASSET="npm-improved-${TAG}-linux-${ARCH}.tar.gz"
             docker pull --platform "linux/${ARCH}" "$IMAGE"
+            DOCKER_DEFAULT_PLATFORM="linux/${ARCH}" bash scripts/ci/assert-nginx-security "$IMAGE"
             docker save "$IMAGE" | gzip -1 > "$OUT/$ASSET"
             test -s "$OUT/$ASSET"
             docker image rm "$IMAGE" >/dev/null 2>&1 || true
@@ -198,7 +229,16 @@ jobs:
 
           TAG="v${VERSION}"
 
-          gh release create "$TAG"             --target "$GITHUB_SHA"             --title "NPM Improved $TAG"             --notes-file "$NOTES"             release-assets/*
+          # Release tags and their assets are immutable after publication.
+          # Publish a new semantic version for every changed build.
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "NPM Improved $TAG" --notes-file "$NOTES" release-assets/*
+
+          for asset in "npm-improved-$TAG-host-updater.tar.gz" "npm-improved-$TAG-linux-amd64.tar.gz" "npm-improved-$TAG-linux-arm64.tar.gz" "npm-improved-$TAG-SHA256SUMS.txt"; do
+            gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$asset" || {
+              echo "Missing GitHub release asset: $asset" >&2
+              exit 1
+            }
+          done
 
       - name: Verify public GitHub Release fallback
         if: steps.version.outputs.release_exists != 'true'

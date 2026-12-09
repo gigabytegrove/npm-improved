@@ -1,4 +1,5 @@
 import express from "express";
+import { getServingNodeHostname } from "../lib/node-identity.js";
 import { isCI } from "../lib/config.js";
 import errs from "../lib/error.js";
 import logRequest from "../lib/express/log-request.js";
@@ -23,6 +24,8 @@ import streamsRoutes from "./nginx/streams.js";
 import reportsRoutes from "./reports.js";
 import schemaRoutes from "./schema.js";
 import settingsRoutes from "./settings.js";
+import instanceSecurityRoutes from "./instance-security.js";
+import dynamicDNSRoutes from "./dynamic-dns.js";
 import tokensRoutes from "./tokens.js";
 import usersRoutes from "./users.js";
 import versionRoutes from "./version.js";
@@ -33,6 +36,14 @@ const router = express.Router({
 	mergeParams: true,
 });
 
+// Identify the exact API backend which answered this request, even when the
+// public UI hostname load-balances among several independently hosted nodes.
+router.use((_req, res, next) => {
+  const hostname = getServingNodeHostname();
+  if (hostname) res.set("X-NPMi-Node-Hostname", hostname);
+  res.set("Cache-Control", "private, no-store");
+  next();
+});
 router.use(logRequest);
 
 /**
@@ -44,10 +55,18 @@ router.get("/", async (_, res /*, next*/) => {
 	const normalizedVersion = displayVersion.replace(/^v/, "").split("-").shift();
 	const versionParts = normalizedVersion.split(".").map((part) => Number.parseInt(part, 10) || 0);
 	const setup = await isSetup();
+	// Expose the configured NPMX identity separately from the physical hostname.
+	// Older Compose deployments may lack the host mount/modern updater marker.
+	const sync = await internalInstanceSync.getStatus().catch(() => null);
 
 	res.status(200).send({
 		status: "OK",
 		setup,
+		node: {
+			hostname: getServingNodeHostname(),
+			name: sync?.nodeName || null,
+			role: sync?.role || null,
+		},
 		version: {
 			major: versionParts[0] || 0,
 			minor: versionParts[1] || 0,
@@ -65,6 +84,9 @@ router.use("/database", databaseRoutes);
 router.use(internalDatabaseManager.writeGuard);
 // Analytics rules are explicitly node-local, even on NPMX secondaries.
 router.use("/analytics", analyticsRoutes);
+// Instance firewall policy is local to this physical NPMi node.
+router.use("/instance-security", instanceSecurityRoutes);
+router.use("/dynamic-dns", dynamicDNSRoutes);
 router.use(internalInstanceSync.writeGuard);
 router.use("/tokens", tokensRoutes);
 router.use("/users", usersRoutes);

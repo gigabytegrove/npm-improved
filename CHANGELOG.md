@@ -1,5 +1,68 @@
 # Changelog
 
+## [1.6.15] - 2026-10-23
+
+### Full October security bundle and reinstall maintenance action
+
+- Includes the complete October 2026 NGINX, Node.js and Go security baseline: NGINX 1.31.8, Node.js 24.22.1, and Go 1.27.3.
+- Exposes the combined security bundle as v1.6.15 so clients already running v1.6.14 receive a regular semantic-version update.
+- Adds **Reinstall Current Release** to Maintenance & Recovery: download and reapply the latest published stable GitHub release, even when the installed version number matches.
+- Keep administrator reauthentication, same-node operation locking, NPMX sequential-update preflight, native host updater, health verification and automatic rollback.
+- For same-version reinstalls, save an immutable copy of the running image before repulling the release tag, so rollback cannot accidentally restore the new image.
+- Existing proxy hosts, volumes, certificates, credentials and databases are preserved.
+
+## [1.6.14] - 2026-10-23
+
+### October 2026 consolidated security update
+- **NGINX 1.31.8:** Replace the inherited OpenResty binary with a patched upstream NGINX binary to address CVE-2026-15176, CVE-2026-93479, CVE-2026-97205, CVE-2026-95101, and CVE-2026-97629.
+- Rebuild and verify GeoIP2 HTTP and stream dynamic modules against the exact NGINX 1.31.8 source.
+- **Node.js 24.22.1:** Replace the runtime executable with the patched October 21 Node.js security release, and assert the actual executable version in the production image.
+- **Go 1.27.3:** Rebuild the native NPMi control-plane executable with the patched Go crypto/x509 standard library (CVE-2026-111943) and restore its original low-port bind capability.
+- Validate the complete Docker image on AMD64 and ARM64, along with management API health, native host-updater/rollback, NPMX pairing/synchronization, and SQLite/MySQL migrations.
+- Retain the application's existing proxy-host settings, certificates, storage, management UI, permissions, and configuration without a schema reset.
+- **Consolidation note:** The complete security baseline was republished under v1.6.14. Instances originally installed from the first v1.6.14 build must explicitly redeploy the updated image, as the equal-version in-app update check cannot detect a republished version.
+
+## [1.6.11] - 2026-10-14
+
+### Per-host near-real-time traffic intelligence
+
+- Add an administrator-only live investigation view accessible from HTTP Routes and Proxy Host Analytics.
+- Display 5-, 15- and 60-minute traffic windows, minute-by-minute request counts, outbound bytes, response errors, recently denied requests and unique source IPs.
+- Refresh live investigation data approximately every 10 seconds, with manual refresh and an option to pause automatic refresh.
+- Inspect sanitized request paths, recent completed requests and claimed browser/client families from the existing structured Nginx analytics collector.
+- Flag potentially suspicious source IPs and user-agent strings using recorded sensitive-path probes, unusually high 404 counts, elevated request rates and recorded deny events.
+- Connect client and path investigation to source-filtered Request History and matching CSV export.
+- Keep existing blocking policy node-wide and require explicit confirmation before activation; this release does not add untested per-host blocking.
+
+### Data quality and safeguards
+
+- NPMX analytics remain node-local. Claims of crawler or browser identity rely on unverified user-agent strings, and threat-review signals are not a finding of malicious activity.
+- Geographic and ASN enrichment are not yet implemented; no locations are guessed.
+- The existing analytics retention policy, Nginx rollback behavior, authentication permissions and database deployment modes are preserved.
+- Add regression tests for route scope, sanitized paths, signal classification and export filters.
+
+### Verification
+
+- Pull request #81 passed backend tests, frontend tests, production build, Docker integration and all required repository checks.
+
+
+## [1.6.10] - 2026-10-14
+
+### Mobile Control Center improvements
+
+- Replace Bootstrap-dependent small-screen navigation collapse with a phone drawer, dismissible backdrop and keyboard Escape support.
+- Present host listings as labeled, vertically scrolling mobile cards with accessible per-row Actions menus.
+- Keep Add Host controls available on Proxy, Redirection, Stream and 404 Host pages, including empty lists.
+- Fix scrolling and horizontal tab accessibility in the host editor dialogs and keep Save and Cancel reachable on narrow screens.
+- Prevent Save buttons from prematurely dismissing host editors before the backend confirms success.
+- Preserve existing API endpoints, user permissions, server behavior, Nginx configuration safety, and desktop layout.
+
+### Verification
+
+- Pull request #79 passed frontend tests, lint, production build, Docker validation and repository health checks.
+- This release does not include the optional Android companion application.
+
+
 ## [1.2.4] - 2026-09-28
 
 NPM Improved v1.2.4 is a visual restraint pass for the Control Center.

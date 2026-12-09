@@ -14,11 +14,13 @@ import ReactMarkdown from "react-markdown";
 import {
 	getUpdateManager,
 	restartManagedInstance,
+	reinstallManagedRelease,
 	rollbackManagedUpdate,
 	startManagedUpdate,
 } from "src/api/backend";
 import { Button, Loading } from "src/components";
 import styles from "./Update.module.css";
+import { hostUpdaterBootstrap } from "./hostUpdaterBootstrap";
 
 const ACTIVE_STATES = new Set([
 	"preflight",
@@ -75,20 +77,22 @@ const badgeClass = (state?: string) => {
 	return "bg-secondary-lt text-secondary";
 };
 
-type AuthAction = "update" | "rollback" | "restart";
+
+type AuthAction = "update" | "reinstall" | "rollback" | "restart";
 
 export default function Update() {
 	const initialStatusLoad = useRef(true);
+	const [releaseChannel, setReleaseChannel] = useState<"stable" | "beta" | "alpha">("stable");
 	const {
 		data,
 		isLoading,
 		error,
 		refetch,
 	} = useQuery({
-		queryKey: ["update-manager"],
+		queryKey: ["update-manager", releaseChannel],
 		queryFn: async () => {
 			const clearFailed = initialStatusLoad.current;
-			const result = await getUpdateManager(false, clearFailed);
+			const result = await getUpdateManager(false, clearFailed, releaseChannel);
 			initialStatusLoad.current = false;
 			return result;
 		},
@@ -103,11 +107,19 @@ export default function Update() {
 	const [authAction, setAuthAction] = useState<AuthAction | null>(null);
 
 	const active = ACTIVE_STATES.has(data?.status?.state || "");
-	const updateAvailable = Boolean(data?.release?.updateAvailable);
+	const updateAvailable = releaseChannel === "stable" && Boolean(data?.release?.updateAvailable);
 	const updaterReady = Boolean(data?.capabilities?.enabled);
+	const reinstallHostReady = Boolean(
+		data?.capabilities?.hostUpdaterAutomaticMaintenance &&
+		data?.capabilities?.hostUpdaterVersion === data?.release?.latest?.replace(/^v/, ""),
+	);
+	const canReinstall = updaterReady && reinstallHostReady && Boolean(data?.release?.latest) && !data?.releaseError && (data?.release?.latest === data?.release?.current || updateAvailable);
 	const rolling = Boolean(data?.coordination?.instanceSyncEnabled);
 	const canRollback = Boolean(data?.status?.previousImage);
 	const progress = UPDATE_PROGRESS[data?.status?.state || "idle"] ?? 0;
+	const bootstrapCommand = data?.capabilities?.hostProjectDir && data?.release?.current
+		? hostUpdaterBootstrap(data.capabilities.hostProjectDir, data.release.current)
+		: null;
 
 	const published = useMemo(() => {
 		if (!data?.release?.publishedAt) return null;
@@ -127,7 +139,7 @@ export default function Update() {
 		setChecking(true);
 		setActionError("");
 		try {
-			await getUpdateManager(true);
+			await getUpdateManager(true, false, releaseChannel);
 			await refetch();
 		} catch (err) {
 			setActionError(err instanceof Error ? err.message : String(err));
@@ -151,16 +163,20 @@ export default function Update() {
 	const actionTitle =
 		authAction === "update"
 			? `Update to ${data?.release?.latest || "latest"}`
-			: authAction === "rollback"
-				? `Roll back to ${data?.status?.previousVersion || "previous version"}`
-				: "Restart NPM Improved";
+			: authAction === "reinstall"
+				? `Reinstall Current Release (${data?.release?.latest || "latest"})`
+				: authAction === "rollback"
+					? `Roll back to ${data?.status?.previousVersion || "previous version"}`
+					: "Restart NPM Improved";
 
 	const actionDescription =
 		authAction === "update"
 			? "NPM Improved will update this node, verify health, and automatically roll back on failure. Upgrade the other NPMX node separately once this node is healthy."
-			: authAction === "rollback"
-				? "NPM Improved will restore the previously recorded application image and verify that it becomes healthy."
-				: "NPM Improved will restart the application container and verify that it returns healthy.";
+			: authAction === "reinstall"
+				? "Re-download and reapply the latest stable release published on GitHub, even if its version matches the installed version. Your proxy configuration, data, and certificates are preserved. This briefly replaces the app container and uses health verification with automatic rollback. Reinstall NPMX nodes individually."
+				: authAction === "rollback"
+					? "NPM Improved will restore the previously recorded application image and verify that it becomes healthy."
+					: "NPM Improved will restart the application container and verify that it returns healthy.";
 
 	const runAuthenticatedAction = async () => {
 		if (!authAction || !password) return;
@@ -169,14 +185,16 @@ export default function Update() {
 		const fn =
 			action === "update"
 				? startManagedUpdate
-				: action === "rollback"
-					? rollbackManagedUpdate
-					: restartManagedInstance;
+				: action === "reinstall"
+					? reinstallManagedRelease
+					: action === "rollback"
+						? rollbackManagedUpdate
+						: restartManagedInstance;
 
 		setRunningAction(action);
 		setActionError("");
 		try {
-			await fn(password);
+			await (action === "update" ? startManagedUpdate(password, releaseChannel) : action === "reinstall" ? reinstallManagedRelease(password, releaseChannel) : fn(password));
 			setPassword("");
 			setAuthAction(null);
 			await refetch();
@@ -193,7 +211,7 @@ export default function Update() {
 				<div>
 					<h3 className="mb-1">Update</h3>
 					<p className="text-secondary mb-0">
-						Install stable NPM Improved releases without leaving the Control Center.
+						Manage NPM Improved updates and select a release channel.
 					</p>
 				</div>
 				<Button onClick={checkNow} isLoading={checking} disabled={checking || active}>
@@ -202,7 +220,19 @@ export default function Update() {
 				</Button>
 			</div>
 
+			<div className="mb-4 d-flex flex-wrap align-items-center gap-3">
+				<label htmlFor="npmi-release-channel" className="fw-semibold">Release channel</label>
+				<select id="npmi-release-channel" className="form-select" style={{ maxWidth: "18rem" }}
+					value={releaseChannel} disabled={active || runningAction !== null}
+					onChange={(event) => setReleaseChannel(event.target.value as "stable" | "beta" | "alpha")}>
+					<option value="stable">Stable — recommended</option>
+					<option value="beta">Beta — pre-release testing</option>
+					<option value="alpha">Alpha / RC — experimental</option>
+				</select>
+				{releaseChannel !== "stable" ? <span className="text-warning small">Preview channel discovery only. Installing prereleases is not yet supported by the native host updater.</span> : null}
+			</div>
 			{error ? <Alert variant="danger">{error.message}</Alert> : null}
+			{data?.releaseError ? <Alert variant="warning">GitHub release check unavailable: {data.releaseError}. Local updater progress and recovery controls remain available.</Alert> : null}
 			{actionError ? <Alert variant="danger">{actionError}</Alert> : null}
 
 			<div className="card mb-4">
@@ -232,7 +262,9 @@ export default function Update() {
 							<div className="text-secondary">
 								{updateAvailable
 									? `${data?.release?.releaseName || data?.release?.latest} is ready to install.`
-									: "This installation matches the latest stable NPM Improved release."}
+									: data?.releaseError
+									? "Remote release availability has not been verified."
+									: "This installation matches the latest selected supported NPM Improved release."}
 							</div>
 
 							{published ? (
@@ -240,24 +272,26 @@ export default function Update() {
 							) : null}
 						</div>
 
-						<div className="d-grid gap-2" style={{ minWidth: "13rem" }}>
-							<Button
-								actionType="primary"
-								onClick={() => openAuth("update")}
-								disabled={!updaterReady || !updateAvailable || active || runningAction !== null}
-							>
-								<IconDownload size={18} />
-								Update to {data?.release?.latest || "latest"}
-							</Button>
-							<div className="text-secondary small text-center">
-								Admin password required.
+						{updateAvailable ? (
+							<div className="d-grid gap-2" style={{ minWidth: "13rem" }}>
+								<Button
+									actionType="primary"
+									onClick={() => openAuth("update")}
+									disabled={!updaterReady || active || runningAction !== null}
+								>
+									<IconDownload size={18} />
+									Update to {data?.release?.latest || "latest"}
+								</Button>
+								<div className="text-secondary small text-center">
+									Admin password required.
+								</div>
 							</div>
-						</div>
+						) : null}
 					</div>
 				</div>
 			</div>
 
-			{rolling ? (
+			{rolling && (updateAvailable || active) ? (
 				<Alert variant="info">
 					<strong>Rolling NPMX update — {data?.coordination?.role} node</strong>
 					<div className="mt-1">
@@ -277,21 +311,47 @@ export default function Update() {
 				</Alert>
 			) : null}
 
-			{updaterReady ? (
-				<div className="alert alert-info">
-					<strong>Native host updater: {data?.capabilities?.hostUpdaterVersion || "unknown"}</strong>
+			{updaterReady && !data?.capabilities?.hostUpdaterAutomaticMaintenance ? (
+				<Alert variant="warning">
+					<strong>Native host updater: legacy — one-time host upgrade needed</strong>
 					<div className="mt-1">
-						{data?.capabilities?.hostUpdaterAutomaticMaintenance
-							? "Automatic host updater maintenance is enabled. Future releases upgrade both the application and its native updater without a secondary container."
-							: "Legacy host updater detected. Install the managed native host updater package once to enable automatic maintenance."}
+						The application has updated successfully, but its root-owned host updater
+						cannot upgrade itself from inside Docker. The host service still needs
+						a one-time managed installation to enable future automatic maintenance
+						and report the physical hostname. No new containers are involved.
 					</div>
+					{bootstrapCommand ? (
+						<details className="mt-2">
+							<summary className="fw-semibold">One-time command for this host</summary>
+							<div className="small mt-2">
+								Run on the Linux Docker host for this NPMi installation (not inside the container).
+								The official release archive is checked against its published SHA-256 checksum
+								before the native service is installed.
+							</div>
+							<pre className="mt-2 p-2 border rounded overflow-auto user-select-all"><code>{bootstrapCommand}</code></pre>
+							<Button type="button" onClick={() => {
+								if (!navigator.clipboard?.writeText) {
+									setActionError("Clipboard access is unavailable here. Select and copy the command above.");
+									return;
+								}
+								void navigator.clipboard.writeText(bootstrapCommand).catch((err) =>
+									setActionError(err instanceof Error ? err.message : "Clipboard unavailable. Select and copy the command above."),
+								);
+							}}>
+								Copy host command
+							</Button>
+						</details>
+					) : <div className="mt-2">Set NPM_HOST_PROJECT_DIR and install the managed native updater on the Docker host.</div>}
 					{data?.capabilities?.hostUpdaterMaintenanceError ? (
-						<div className="mt-1 text-warning">
-							Last host-updater maintenance attempt: {data.capabilities.hostUpdaterMaintenanceError}.
-							The native host timer will retry.
+						<div className="mt-2 text-danger">
+							Last host-updater maintenance error: {data.capabilities.hostUpdaterMaintenanceError}
 						</div>
 					) : null}
-				</div>
+				</Alert>
+			) : data?.capabilities?.hostUpdaterMaintenanceError ? (
+				<Alert variant="warning">
+					Host updater maintenance reported: {data.capabilities.hostUpdaterMaintenanceError}
+				</Alert>
 			) : null}
 			{data?.status?.error ? (
 				<Alert variant="danger">
@@ -417,6 +477,13 @@ export default function Update() {
 							Restart NPM Improved
 						</Button>
 						<Button
+							onClick={() => openAuth("reinstall")}
+							disabled={!canReinstall || active || runningAction !== null}
+						>
+							<IconDownload size={16} />
+							Reinstall Current Release
+						</Button>
+						<Button
 							actionType="danger"
 							onClick={() => openAuth("rollback")}
 							disabled={!updaterReady || !canRollback || active || runningAction !== null}
@@ -425,9 +492,18 @@ export default function Update() {
 							Roll back to {data?.status?.previousVersion || "previous version"}
 						</Button>
 					</div>
+					{updaterReady && !reinstallHostReady && data?.release?.latest ? (
+						<Alert variant="warning" className="mt-3 mb-0">
+							Reinstall is available after the native host updater has been refreshed to
+							{" "}{data.release.latest}. Complete the normal update or its one-time host updater
+							{" "}maintenance before using this option.
+						</Alert>
+					) : null}
 					<div className="text-secondary small mt-3">
-						No permanent update-worker container is used. Lifecycle actions create only a temporary,
-						self-cleaning handoff while the application container is being replaced or restarted.
+						Reinstall fetches the currently published stable release from GitHub and recreates
+						the application even when the version number is unchanged. Administrator password
+						and a valid release check are required. NPMX nodes must be reinstalled one at a time.
+						The native host updater handles health checks and rollback; no updater container is created.
 					</div>
 				</div>
 			</div>
@@ -478,7 +554,7 @@ export default function Update() {
 						isLoading={runningAction === authAction}
 						disabled={!password || Boolean(runningAction)}
 					>
-						{authAction === "update" ? <IconDownload size={16} /> : null}
+						{(authAction === "update" || authAction === "reinstall") ? <IconDownload size={16} /> : null}
 						{authAction === "restart" ? <IconRotateClockwise2 size={16} /> : null}
 						{authAction === "rollback" ? <IconHistory size={16} /> : null}
 						{actionTitle}

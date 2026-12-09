@@ -8,6 +8,7 @@ import { ProxyAgent } from "proxy-agent";
 import tempWrite from "temp-write";
 import dnsPlugins from "../certbot/dns-plugins.json" with { type: "json" };
 import { installPlugin } from "../lib/certbot.js";
+import { explainCertbotFailure, readNewCertbotLog, snapshotCertbotLog } from "../lib/certbot-diagnostics.js";
 import { applyAtomicCertificateFiles, runCertificateMutationWithRollback } from "../lib/certificate-transaction.js";
 import { calculateCertificateLifecycle, normalizeCertificateLifecyclePolicy } from "../lib/certificate-lifecycle.js";
 import { useLetsencryptServer, useLetsencryptStaging } from "../lib/config.js";
@@ -27,6 +28,8 @@ import userModel from "../models/user.js";
 import internalAuditLog from "./audit-log.js";
 import internalHost from "./host.js";
 import internalNginx from "./nginx.js";
+import internalInstanceSync from "./instance-sync.js";
+import { getServingNodeHostname } from "../lib/node-identity.js";
 
 const letsencryptConfig = "/etc/letsencrypt.ini";
 const certbotCommand = "certbot";
@@ -94,6 +97,11 @@ const internalCertificate = {
 			]);
 
 			for (const certificate of certificates) {
+				// In a shared NPMX database, a node only holds its own ACME
+				// management cert files. Never renew another physical node's
+				// hostname certificate through the wrong instance.
+				if (certificate.meta?.management_node &&
+					certificate.meta.management_node !== getServingNodeHostname()?.toLowerCase()) continue;
 				if ((usageMap.get(certificate.id) || 0) === 0) {
 					logger.info(`Skipping renewal for unused Cert #${certificate.id}`);
 					continue;
@@ -144,6 +152,16 @@ const internalCertificate = {
 				const certificateId = Number.parseInt(row.certificate_id, 10);
 				const count = Number.parseInt(row.count, 10) || 0;
 				usageMap.set(certificateId, (usageMap.get(certificateId) || 0) + count);
+			}
+		}
+		// Reserved node-management hostname certificates remain in use even when
+		// no proxy host references them. Retain and automatically renew them.
+		const managementRows = await certificateModel.query()
+			.select("id", "meta", "domain_names").where("is_deleted", 0);
+		for (const row of managementRows) {
+			if (row.meta?.management_node && row.meta?.management_hostname &&
+				row.domain_names?.includes(row.meta.management_hostname)) {
+				usageMap.set(row.id, (usageMap.get(row.id) || 0) + 1);
 			}
 		}
 		return usageMap;
@@ -298,7 +316,7 @@ const internalCertificate = {
 	 * @param   {Object}  data
 	 * @returns {Promise}
 	 */
-	create: async (access, data) => {
+	create: async (access, data, options = {}) => {
 		await access.can("certificates:create", data);
 		data.owner_user_id = access.token.getUserId(1);
 
@@ -324,7 +342,12 @@ const internalCertificate = {
 				const inUseResult = await internalHost.getHostsWithDomains(certificate.domain_names);
 
 				// 2. Disable them in nginx temporarily
-				await internalCertificate.disableInUseHosts(inUseResult);
+				// DNS-01 retains the legacy host suspension behavior. HTTP-01 no
+				// longer needs it: every host (including a private access-list host)
+				// has a dedicated ACME location, as does the default server.
+				if (certificate.meta?.dns_challenge) {
+					await internalCertificate.disableInUseHosts(inUseResult);
+				}
 
 				const user = await userModel.query().where("is_deleted", 0).andWhere("id", data.owner_user_id).first();
 				if (!user?.email) {
@@ -349,25 +372,13 @@ const internalCertificate = {
 						throw err;
 					}
 				} else {
-					// 3. Generate the LE config
-					try {
-						await internalNginx.generateLetsEncryptRequestConfig(certificate);
-						await internalNginx.reload();
-						setTimeout(() => {}, 5000);
-						// 4. Request cert
-						await internalCertificate.requestLetsEncryptSsl(certificate, user.email);
-						// 5. Remove LE config
-						await internalNginx.deleteLetsEncryptRequestConfig(certificate);
-						await internalNginx.reload();
-						// 6. Re-instate previously disabled hosts
-						await internalCertificate.enableInUseHosts(inUseResult);
-					} catch (err) {
-						// In the event of failure, revert things and throw err back
-						await internalNginx.deleteLetsEncryptRequestConfig(certificate);
-						await internalCertificate.enableInUseHosts(inUseResult);
-						await internalNginx.reload();
-						throw err;
-					}
+					// HTTP-01 now uses the NPMX-aware ACME location on the
+					// existing host (or the fallback/default host). Creating a
+					// second server_name used to cause conflicting virtual hosts
+					// and could route validation into a private access list.
+					// Never disable the real proxy to issue a certificate.
+					await internalNginx.test();
+					await internalCertificate.requestLetsEncryptSsl(certificate, user.email, options);
 				}
 
 				// At this point, the letsencrypt cert should exist on disk.
@@ -595,7 +606,7 @@ const internalCertificate = {
 		const usageCount = usageMap.get(row.id) || 0;
 		if (usageCount > 0) {
 			throw new error.ValidationError(
-				`Certificate is still referenced by ${usageCount} host${usageCount === 1 ? "" : "s"}`,
+				`Certificate is still referenced by ${usageCount} host or management-node reservation${usageCount === 1 ? "" : "s"}`,
 			);
 		}
 
@@ -732,12 +743,12 @@ const internalCertificate = {
 	 * @param   {Array}    data.domain_names
 	 * @returns {Promise}
 	 */
-	createQuickCertificate: async (access, data) => {
+	createQuickCertificate: async (access, data, options = {}) => {
 		return await internalCertificate.create(access, {
 			provider: "letsencrypt",
 			domain_names: data.domain_names,
 			meta: data.meta,
-		});
+		}, options);
 	},
 
 	/**
@@ -1062,7 +1073,7 @@ const internalCertificate = {
 	 * @param   {String}  email         the email address to use for registration
 	 * @returns {Promise}
 	 */
-	requestLetsEncryptSsl: async (certificate, email) => {
+	requestLetsEncryptSsl: async (certificate, email, options = {}) => {
 		logger.info(
 			`Requesting LetsEncrypt certificates for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
 		);
@@ -1099,9 +1110,19 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
-		const result = await utils.execFile(certbotCommand, args, adds.opts);
-		logger.success(result);
-		return result;
+		// A coordinated proxy host already passed a stronger test through
+		// each peer\'s real local port-80 ingress before this operation.
+		if (!options.coordinatedHost) await internalInstanceSync.verifyAcmeRelays();
+		const logSnapshot = snapshotCertbotLog();
+		try {
+			const result = await utils.execFile(certbotCommand, args, adds.opts);
+			logger.success(result);
+			return result;
+		} catch (err) {
+			const message = explainCertbotFailure(readNewCertbotLog(logSnapshot), certificate.domain_names);
+			logger.error("Let's Encrypt HTTP-01 failed: " + message);
+			throw new error.ValidationError(message, err);
+		}
 	},
 
 	/**
@@ -1165,10 +1186,15 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
+		const logSnapshot = snapshotCertbotLog();
 		try {
 			const result = await utils.execFile(certbotCommand, args, adds.opts);
 			logger.info(result);
 			return result;
+		} catch (err) {
+			const message = explainCertbotFailure(readNewCertbotLog(logSnapshot), certificate.domain_names);
+			logger.error("Let's Encrypt DNS-01 failed: " + message);
+			throw new error.ValidationError(message, err);
 		} finally {
 			// Remove the credentials file whether certbot succeeded or failed.
 			//
@@ -1285,6 +1311,7 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
+		await internalInstanceSync.verifyAcmeRelays();
 		const result = await utils.execFile(certbotCommand, args, adds.opts);
 		logger.info(result);
 		return result;

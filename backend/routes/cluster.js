@@ -10,6 +10,62 @@ const router = express.Router({
 	mergeParams: true,
 });
 
+// Nginx public ACME ingress. It can only return a bounded opaque Certbot
+// challenge token, never arbitrary filesystem content or an upstream response.
+router.get("/acme/:token", async (req, res, next) => {
+	try {
+		const result = await internalInstanceSync.resolveAcmeChallenge(req.params.token);
+		res.set({ "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" });
+		res.status(result.status).send(result.value || "");
+	} catch (err) {
+		next(err);
+	}
+});
+
+// Peer lookups are signed with the existing NPMX shared secret and nonce;
+// only an enabled primary answers and no forwarding recursion is possible.
+router.get("/npmx/acme/:token", internalInstanceSync.requireNpmxAuth, async (req, res, next) => {
+	try {
+		const result = await internalInstanceSync.getAuthenticatedAcmeChallenge(req.params.token);
+		res.set({ "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" });
+		res.status(result.status).send(result.value || "");
+	} catch (err) {
+		next(err);
+	}
+});
+
+// Signed preflight: exercise the node's real ACME resolver, including
+// its remote lookup. This endpoint is not accessible without NPMX credentials.
+router.get("/npmx/acme-verify/:token", internalInstanceSync.requireNpmxAuth, async (req, res, next) => {
+	try {
+		const result = await internalInstanceSync.verifyAuthenticatedAcmeRelay(req.params.token);
+		res.set({ "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" });
+		res.status(result.status).send(result.value || "");
+	} catch (err) {
+		next(err);
+	}
+});
+
+// Secondary sends this acknowledgement only AFTER snapshot apply, Nginx
+// validation and local port-80 HTTP-01 challenge retrieval have succeeded.
+router.post("/npmx/acme-ready", internalInstanceSync.requireNpmxAuth, async (req, res, next) => {
+	try {
+		const data = await validator({
+			required: ["gate_id", "host_id", "domain_names", "phase"],
+			additionalProperties: false,
+			properties: {
+				gate_id: { type: "string", minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" },
+				host_id: { type: "integer", minimum: 1 },
+				domain_names: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, maxLength: 253 } },
+				phase: { type: "string", enum: ["host", "certificate"] },
+			},
+		}, req.body);
+		res.status(200).send(await internalInstanceSync.acknowledgeHostReadiness({ npmxNodeId: req.npmxNodeId, body: data }));
+	} catch (err) {
+		next(err);
+	}
+});
+
 // NPMX pairing is authenticated by a short-lived one-time pairing token and
 // an ephemeral X25519 key exchange. The persistent cluster secret is never
 // returned in plaintext.
@@ -98,9 +154,22 @@ router.post("/npmx/heartbeat", internalInstanceSync.requireNpmxAuth, async (req,
 			},
 			req.body,
 		);
-		res.status(200).send(await internalInstanceSync.recordHeartbeat(data, req.ip));
+		res.status(200).send(await internalInstanceSync.recordAuthenticatedHeartbeat(data, req.npmxNodeId, req.ip));
 	} catch (err) {
 		debug(logger, `POST /cluster/npmx/heartbeat: ${err}`);
+		next(err);
+	}
+});
+
+// Signed, replay-protected NPMX operation relay. Only an enabled primary
+// accepts mutations. The actor's identity is revalidated on the primary and
+// normal endpoint permissions are enforced before any database writes.
+router.post("/npmx/write", internalInstanceSync.requireNpmxAuth, async (req, res, next) => {
+	try {
+		const response = await internalInstanceSync.applyPeerMutation(req);
+		res.status(200).send(response);
+	} catch (err) {
+		debug(logger, "POST /cluster/npmx/write: " + err);
 		next(err);
 	}
 });

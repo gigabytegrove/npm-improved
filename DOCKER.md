@@ -1,52 +1,50 @@
 # Docker installation
 
-NPM Improved includes production-ready Docker Compose definitions in the repository root.
-
-> NPM Improved v1.1.0 publishes official stable multi-architecture images and includes the built-in **Settings → Update** manager. The Docker installer remains supported for first installation and recovery.
-
-## Requirements
-
-- Docker Engine 24 or newer
-- Docker Compose v2
-- Git
-- TCP ports 80, 81, and 443 available on the host, unless overridden in `.env`
+NPM Improved runs as Linux containers on Docker. It is not tied to Ubuntu, Debian, or an x86-64 host OS. The v1.8.0 deployment targets **linux/amd64 and linux/arm64**. Use a compatible Docker Engine or Docker Desktop in Linux-container mode, including supported Linux distributions, Windows, macOS, and NAS platforms. Windows-native containers and other CPU architectures are not supported by these images. Host networking, storage permissions, and capability restrictions vary by platform.
 
 ## Quick start: SQLite
 
-```bash
-git clone https://github.com/gigabytegrove/npm-improved.git
-cd npm-improved
-./scripts/install-docker sqlite
-```
+### Standard Docker Compose (recommended for portable deployment)
 
-The installer creates `.env` from `.env.example` when needed, validates Docker/Compose, checks host-port availability before the build starts, launches the stack, and waits for the application healthcheck.
+Requires Docker and Docker Compose v2. No systemd, Linux package manager, Git clone, compilation, or local image build is needed.
 
-Open:
-
-```text
-http://<host>:81
-```
-
-The default deployment uses SQLite at `/data/database.sqlite`.
-
-## Port conflicts
-
-The installer checks the configured host ports before building. It never stops an existing service automatically. When a port is occupied it detects free alternatives on that specific host instead of suggesting fixed port numbers.
-
-If configured ports are already in use because NPM Improved is being tested alongside another reverse proxy, the installer prints free host-side mappings it found. To apply those detected mappings automatically and continue:
+Create a dedicated project directory and save [compose.yaml](deploy/compose.yaml) into it as `compose.yaml` (use **Raw** or download the file on GitHub). This SQLite template contains only published image references and persistent mounts. From that directory, run these commands in your usual terminal, including PowerShell:
 
 ```bash
-./scripts/install-docker sqlite --auto-ports
+docker compose pull
+docker compose up -d --no-build --pull never --wait --wait-timeout 240
+docker compose ps
 ```
 
-The selected ports are written to `.env`. The internal container ports remain 80, 81, and 443.
+Open `http://localhost:81` on the Docker host, or port 81 on the remote Docker host. For alternate host ports, create a file named `.env` next to the Compose file:
 
-To inspect a conflict manually:
+```dotenv
+HTTP_PORT=8080
+ADMIN_PORT=8181
+HTTPS_PORT=8443
+```
+
+For example, the management UI then uses port 8181. Use the same project directory for all future operations.
+
+**Security:** Restrict the management port to a trusted network or VPN. The default SQLite template includes the release's firewall companion, which requires Docker support for `NET_ADMIN` in the application network namespace. If your host cannot grant this capability, explicitly deploy only the app with `docker compose pull app` followed by `docker compose up -d --no-build --pull never --wait app`; the companion's instance-level network filtering is then unavailable. Use an appropriate host firewall. This is a reduced-feature deployment, not a way to bypass a host security policy. Docker Desktop and NAS deployments must provide persistent writable storage with Linux-compatible file permissions. For clustered deployments set a unique `NPM_NODE_HOSTNAME` in `.env`.
+
+If a registry pull fails, stop and use the verified release archive recovery path in the Docker guide; never build from source.
+
+### Optional managed installation on Linux hosts with systemd
+
+For native **Settings → Update** support, use the managed host installer on a Linux Docker host running systemd. Install Docker, Compose v2, Bash, curl, Python 3, CA certificates, gzip, and iproute2 using your distribution's package tools. No Ubuntu or Debian requirement applies. The installer uses published images, automatically selects free ports with `--auto-ports`, and installs the native updater. It refuses to overwrite an existing project.
 
 ```bash
-ss -ltnp | grep -E ':(80|81|443)\\b' || true
-docker ps --format 'table {{.Names}}\\t{{.Ports}}'
+(
+  set -e
+  installer="$(mktemp)"
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL https://raw.githubusercontent.com/gigabytegrove/npm-improved/develop/scripts/install-release -o "$installer"
+  sudo bash "$installer" sqlite --auto-ports
+)
 ```
+
+Use `mysql` or `postgres` for a managed database deployment. This path stores the deployment in `/opt/npm-improved`. The portable Compose path does not provision the native updater.
 
 ## Change databases from the UI
 
@@ -66,23 +64,27 @@ For multi-server Shared MySQL deployments, all nodes must use the same NPM Impro
 
 ## MariaDB / MySQL
 
-Copy and edit the environment file first. Set both `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD`. The MariaDB Compose stack refuses to start while either value is blank.
+Save [compose.mysql.yaml](deploy/compose.mysql.yaml) in a new project directory. Create a private `.env` file with unique, strong values for both `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD`. Then run:
 
 ```bash
-cp .env.example .env
-# Set MYSQL_PASSWORD and MYSQL_ROOT_PASSWORD in .env
-./scripts/install-docker mysql
+docker compose -f compose.mysql.yaml pull
+docker compose -f compose.mysql.yaml up -d --no-build --pull never --wait --wait-timeout 240
 ```
 
 ## PostgreSQL
 
-Copy and edit the environment file first. Set `POSTGRES_PASSWORD`. The PostgreSQL Compose stack refuses to start while it is blank.
+Save [compose.postgres.yaml](deploy/compose.postgres.yaml) in a new project directory. Create a private `.env` file with a strong unique `POSTGRES_PASSWORD`. Then run:
 
 ```bash
-cp .env.example .env
-# Set POSTGRES_PASSWORD in .env
-./scripts/install-docker postgres
+docker compose -f compose.postgres.yaml pull
+docker compose -f compose.postgres.yaml up -d --no-build --pull never --wait --wait-timeout 240
 ```
+
+Do not expose the database ports. Both configurations preserve the release's database-specific service definitions.
+
+## Registry unavailable: verified release archives
+
+On the [v1.8.0 release page](https://github.com/gigabytegrove/npm-improved/releases/tag/v1.8.0), locate the archive for your Docker engine's Linux architecture and its SHA-256 checksum file. Verify the archive's SHA-256 against the corresponding entry before loading it using `docker load -i <archive>`. Check that `docker image inspect` succeeds for the exact application tag and, for the full SQLite deployment, the matching firewall tag. If either tag or checksum is unavailable, stop rather than building. Database deployments additionally require pulling their database image. Then use the same `up --no-build --pull never` command above. Do not run a registry pull after loading an offline bundle unless you deliberately want to replace it.
 
 ## Persistent data
 
@@ -138,8 +140,7 @@ Backups are retained under `/data/backups`. Copy disaster-recovery backups off t
 
 ## Updating (v1.4.2+)
 
-NPM Improved uses **one application container**. It never launches a second
-container to update, restart or roll back that application.
+NPM Improved uses a native host-side updater. The SQLite release deployment also includes its dedicated firewall companion; that service is not an updater container.
 
 The trusted update runner is a **native Linux host-side systemd service**, installed
 once into the Docker host. It is not an extra Docker image or service container.
@@ -155,19 +156,7 @@ application image. No helper images are pulled from Docker Hub.
 
 ### Managed host updater lifecycle
 
-**No helper/updater Docker containers are ever used.** On supported Linux
-systems, the normal NPMi installer provisions its native root-owned updater
-before starting the NPMi app. Use the normal installer from a trusted checkout:
-
-```bash
-sudo ./scripts/install-docker sqlite
-```
-
-Use `mysql` or `postgres` for those deployments. The installer configures
-`NPM_HOST_PROJECT_DIR`, validates the Docker Compose deployment and installs
-both a native systemd request watcher and a native maintenance timer. It aborts
-if native provisioning fails instead of leaving an app with a broken Update UI.
-The original database, certificates, and project-specific ports remain intact.
+**No helper/updater Docker containers are used.** The image-only fresh installer provisions its native root-owned updater before starting the app. It configures `NPM_HOST_PROJECT_DIR`, validates the image-only Compose deployment, and installs the native systemd request watcher and maintenance timer. It aborts if provisioning fails.
 
 On each subsequent release, the existing host-side dispatcher completes the
 app upgrade, verifies health, then downloads its version-matched host updater
@@ -187,10 +176,7 @@ sudo ./scripts/install-host-updater /absolute/path/to/existing/npm-project
 That installs the *managed* dispatcher once. Future app versions update both
 components automatically without repeating these commands.
 
-Running `docker compose up` directly on an unprepared host is not an
-equivalent installer: Docker container permissions cannot grant the root-owned
-systemd installation that is required for in-place restart. Use the supported
-host installer for new nodes.
+Portable Compose deployments run without the native updater. Docker container permissions cannot provision the root-owned systemd service. On those hosts, use Docker or your stack manager to update, restart and roll back. Use the managed release installer only when native host lifecycle management is required.
 
 For operational checks, use:
 
@@ -216,20 +202,15 @@ the NPMi application.
 - The worker runs the **root-owned installed script**, not arbitrary executable
   code from an application-writable directory.
 
-### CLI update/recovery path
+### Existing installations and recovery
 
-The source installer remains supported for manual recovery and rebuilds.
-It preserves existing host-side data volumes:
+For portable Compose installations, back up the persistent directories and review the target release notes. Change `NPM_IMAGE` in `.env` to the exact official release tag and, when using the firewall companion, change `NPM_FIREWALL_IMAGE` to the matching release tag. Pull the target images and recreate the same project using the appropriate Compose file and `up -d --no-build --pull never --wait`. Verify health and preserve the previous images and backups for recovery. For database deployments use the matching `-f` option. For a reduced-feature app-only deployment, continue targeting `app` explicitly.
 
-```bash
-cd /path/to/npm-improved
-git pull --ff-only
-sudo ./scripts/install-docker sqlite
-```
+Use **Settings → Update** for managed installations. Do not run the fresh installer over an existing project. For manual recovery, use the target release's prebuilt image or checksum-verified release archive, retain the existing Compose project and persistent directories, and follow its release notes. Do not switch to a locally built image as a recovery step.
 
-Use `mysql` or `postgres` instead of `sqlite` when your actual Compose
-deployment uses that underlying database mode. Do not run the source installer
-against a custom production Compose layout without checking its configuration.
+### Developer source builds (not installation)
+
+`scripts/install-docker` intentionally builds the checkout and is reserved for developers. It is not the production installation or upgrade command. The repository-root Compose templates contain development build directives; do not run them directly for a fresh production deployment.
 
 ## Logs and status
 

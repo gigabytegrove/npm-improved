@@ -6,63 +6,21 @@ outline: deep
 
 ## Docker quick start
 
-NPM Improved v1.1.0 publishes official stable multi-architecture images and includes the built-in **Settings → Update** manager. The repository also retains production Compose files and the Docker installer for first installation, source builds, and recovery.
+NPM Improved runs as Linux containers on Docker. It is not tied to Ubuntu, Debian, or an x86-64 host OS. The v1.8.0 deployment targets **linux/amd64 and linux/arm64**. Use a compatible Docker Engine or Docker Desktop in Linux-container mode, including supported Linux distributions, Windows, macOS, and NAS platforms. Windows-native containers and other CPU architectures are not supported by these images. Host networking, storage permissions, and capability restrictions vary by platform.
 
-Requirements:
+### Standard Docker Compose (recommended for portable deployment)
 
-- Docker Engine 24 or newer;
-- Docker Compose v2;
-- Git;
-- TCP ports 80, 81, and 443 available on the host unless you change the host mappings.
+Requires Docker and Docker Compose v2. No systemd, Linux package manager, Git clone, compilation, or local image build is needed.
 
-Clone the repository and prepare the environment file:
+Create a dedicated project directory and save [compose.yaml](https://github.com/gigabytegrove/npm-improved/blob/develop/deploy/compose.yaml) into it as `compose.yaml` (use **Raw** or download the file on GitHub). This SQLite template contains only published image references and persistent mounts. From that directory, run these commands in your usual terminal, including PowerShell:
 
 ```bash
-git clone https://github.com/gigabytegrove/npm-improved.git
-cd npm-improved
+docker compose pull
+docker compose up -d --no-build --pull never --wait --wait-timeout 240
+docker compose ps
 ```
 
-The production Docker build is self-contained. A clean checkout does not require a separate frontend build. The installer creates `.env` automatically when needed and checks host-port availability before starting the build.
-
-## SQLite deployment
-
-SQLite is the simplest deployment and is the default `compose.yaml` stack:
-
-```bash
-./scripts/install-docker sqlite
-```
-
-Persistent data is stored in:
-
-```text
-./data
-./letsencrypt
-```
-
-Inside the application container these map to:
-
-```text
-/data
-/etc/letsencrypt
-```
-
-The SQLite database is stored at:
-
-```text
-/data/database.sqlite
-```
-
-Open the management interface at:
-
-```text
-http://<host>:81
-```
-
-## Port conflicts
-
-The installer refuses to build/start when a configured host port is already occupied and shows the listener information it can identify. It does not stop or replace an existing service automatically.
-
-For a parallel test deployment, choose unused host-side ports in `.env`, for example:
+Open `http://localhost:81` on the Docker host, or port 81 on the remote Docker host. For alternate host ports, create a file named `.env` next to the Compose file:
 
 ```dotenv
 HTTP_PORT=8080
@@ -70,32 +28,38 @@ ADMIN_PORT=8181
 HTTPS_PORT=8443
 ```
 
-Then rerun `./scripts/install-docker sqlite`. Internal container ports remain 80, 81, and 443.
+For example, the management UI then uses port 8181. Use the same project directory for all future operations.
+
+**Security:** Restrict the management port to a trusted network or VPN. The default SQLite template includes the release's firewall companion, which requires Docker support for `NET_ADMIN` in the application network namespace. If your host cannot grant this capability, explicitly deploy only the app with `docker compose pull app` followed by `docker compose up -d --no-build --pull never --wait app`; the companion's instance-level network filtering is then unavailable. Use an appropriate host firewall. This is a reduced-feature deployment, not a way to bypass a host security policy. Docker Desktop and NAS deployments must provide persistent writable storage with Linux-compatible file permissions. For clustered deployments set a unique `NPM_NODE_HOSTNAME` in `.env`.
+
+If a registry pull fails, stop and use the verified release archive recovery path in the Docker guide; never build from source.
+
+### Optional managed installation on Linux hosts with systemd
+
+For native **Settings → Update** support, use the managed host installer on a Linux Docker host running systemd. Install Docker, Compose v2, Bash, curl, Python 3, CA certificates, gzip, and iproute2 using your distribution's package tools. No Ubuntu or Debian requirement applies. The installer uses published images, automatically selects free ports with `--auto-ports`, and installs the native updater. It refuses to overwrite an existing project.
+
+```bash
+(
+  set -e
+  installer="$(mktemp)"
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL https://raw.githubusercontent.com/gigabytegrove/npm-improved/develop/scripts/install-release -o "$installer"
+  sudo bash "$installer" sqlite --auto-ports
+)
+```
+
+Use `mysql` or `postgres` for a managed database deployment. This path stores the deployment in `/opt/npm-improved`. The portable Compose path does not provision the native updater.
 
 ## MariaDB / MySQL deployment
 
-Edit `.env` and set both database passwords:
-
-```dotenv
-MYSQL_PASSWORD=<strong-unique-password>
-MYSQL_ROOT_PASSWORD=<strong-unique-root-password>
-```
-
-The MariaDB Compose stack refuses to start while either password is blank.
-
-Then start the MariaDB stack:
+Save [compose.mysql.yaml](https://github.com/gigabytegrove/npm-improved/blob/develop/deploy/compose.mysql.yaml) and configure unique `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD` in `.env` before running:
 
 ```bash
-./scripts/install-docker mysql
+docker compose -f compose.mysql.yaml pull
+docker compose -f compose.mysql.yaml up -d --no-build --pull never --wait --wait-timeout 240
 ```
 
-The database is persisted under:
-
-```text
-./mariadb
-```
-
-The application receives the existing `DB_MYSQL_*` environment variables from the Compose definition.
+Data persists under `./mariadb`.
 
 ## Change databases later from the UI
 
@@ -114,27 +78,14 @@ See [Database & Shared MySQL](/guide/database).
 
 ## PostgreSQL deployment
 
-Edit `.env` and set the PostgreSQL password:
-
-```dotenv
-POSTGRES_PASSWORD=<strong-unique-password>
-```
-
-The PostgreSQL Compose stack refuses to start while the password is blank.
-
-Then start the PostgreSQL stack:
+Save [compose.postgres.yaml](https://github.com/gigabytegrove/npm-improved/blob/develop/deploy/compose.postgres.yaml) and configure a unique `POSTGRES_PASSWORD` in `.env` before running:
 
 ```bash
-./scripts/install-docker postgres
+docker compose -f compose.postgres.yaml pull
+docker compose -f compose.postgres.yaml up -d --no-build --pull never --wait --wait-timeout 240
 ```
 
-The database is persisted under:
-
-```text
-./postgres
-```
-
-The application receives the existing `DB_POSTGRES_*` environment variables from the Compose definition. Custom PostgreSQL schemas are not supported; the normal `public` schema is used.
+Data persists under `./postgres`. The default PostgreSQL schema is `public`.
 
 ## Ports
 
@@ -224,21 +175,9 @@ The independent control plane also exposes:
 
 Before upgrading, back up `./data`, `./letsencrypt`, and the external database data when MariaDB or PostgreSQL is used.
 
-For normal single-node Docker installations running v1.1.0 or newer, open **Settings → Update**. The page checks the official stable release, shows release notes and progress, replaces only the application container through a temporary self-cleaning Docker handoff, and verifies the new container before reporting success. A failed health/build verification triggers automatic rollback to the previous image configuration.
+For portable Compose deployments, back up your project, change the pinned image tags to the intended release, pull them, and recreate the same stack using `up -d --no-build --pull never --wait` (include the matching `-f` option for database variants). The portable path has no native host updater. For existing managed installations, open **Settings → Update**. The native systemd updater pulls published images and verifies the replacement before reporting success, with automatic rollback on failure. It does not run a helper updater container.
 
-The first move from v1.0.0 to v1.1.0 still uses the installer because v1.0.0 does not contain the Update manager:
-
-```bash
-git checkout develop
-git pull --ff-only
-./scripts/install-docker sqlite
-```
-
-Use `mysql` or `postgres` instead of `sqlite` for those underlying deployments. Add `--clean-build` only when a cache-free source rebuild is intentionally required.
-
-Shared MySQL and Instance Synchronization deployments are updated as coordinated maintenance operations rather than through the single-node Update action.
-
-If **Settings → Database & Storage** selected a runtime database, that selection is stored under `/data` and survives the rebuild.
+The fresh installer refuses to overwrite an existing deployment. For legacy recovery or coordinated Shared MySQL upgrades, use the target release notes and preserve the existing Compose project, database and persistent storage. Do not rebuild images for normal production upgrades.
 
 After an upgrade, verify the Control Center, Proxy Hosts, certificates, Streams, Database & Storage, logs, System Health, and any HA/synchronization features you rely on.
 
@@ -271,7 +210,7 @@ Stop it with:
 ./scripts/stop-dev
 ```
 
-## Building only the production image
+## Developer-only local image build (not installation)
 
 To build the local image without starting Compose:
 

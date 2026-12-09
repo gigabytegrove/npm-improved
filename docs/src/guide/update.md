@@ -34,16 +34,21 @@ Update progress is stored under `/data`, so refreshing or closing the browser do
 
 ## How replacement works
 
-The running NPM Improved application cannot replace its own Docker container after it stops. NPM Improved therefore uses a temporary Docker CLI handoff only during the lifecycle operation.
+The running NPM Improved application cannot replace its own Docker container after it stops. NPM Improved uses a **native, root-owned systemd host service** for in-place image replacement. The authenticated application writes a validated update request into its existing persistent `/data` directory. The host service then uses Docker Compose to update that installation, check health, and roll back if needed.
 
-The authenticated backend creates the handoff with:
+**No helper/updater Docker container is launched, and the application container is not given the Docker socket.**
 
-- the Docker socket;
-- the host NPM Improved project directory;
-- a fixed NPM Improved update script and action;
-- automatic container removal.
+New installations use `scripts/install-host-updater`, which provisions a host updater readiness marker, the physical Linux hostname, and a periodic systemd maintenance timer. Existing/older installations retain their original host service and project-specific Compose files during in-app updates.
 
-The handoff does not provide a general-purpose Docker command API to the browser and is not left running after the operation.
+### Existing hosts reporting "legacy" after a successful app update
+
+Updating the Docker application does not automatically replace an **older root-owned host updater program**. The older service still handles application updates but might not support managed self-maintenance or physical-host identity reporting. This is why a perfectly successful new-version application may say *Native host updater: legacy* and *Host: Unidentified*.
+
+Go to **Settings → Update → Native host updater**, open **One-time command for this host**, and copy the generated command. Run it **on that exact Linux Docker host, not inside the NPMi container**. It fetches the published updater archive for the installed release, verifies its SHA-256 checksum, and installs/activates the native systemd services without changing your Compose ports, NPMX settings, reverse proxy configuration, databases, or certificates.
+
+Do this **once for each independently hosted NPMi node**. It does not require an extra Docker container. Once the service is installed, future NPMi releases can refresh both the application and native host updater automatically. The physical Linux hostname is then available from the project-matched updater marker; reloading the UI picks it up.
+
+The *NPMX:* label in the header is the configured cluster node name, not necessarily the machine hostname. NPM Improved never substitutes the Docker container ID as the physical Linux hostname.
 
 ## Preflight checks
 
@@ -58,9 +63,9 @@ Before a stable update is applied, NPM Improved verifies that:
 - at least 512 MiB of staging space is free;
 - no database migration is active;
 - no disaster-recovery restore is active;
-- the deployment is not currently using Shared MySQL or Instance Synchronization.
+- the deployment is not currently using Shared MySQL mode. Rolling NPMX primary/secondary updates are supported one node at a time, and snapshots resume when versions match.
 
-Shared MySQL and Instance Synchronization are blocked from a single-node automatic update because participating nodes must stay on a compatible application/schema version. Update those deployments as coordinated maintenance operations.
+Shared MySQL mode is blocked from automatic per-node updates. NPMX primary and secondary deployments use rolling updates: update one node, verify health, update the other. Snapshot applies intentionally pause during mixed-version operation, then resume automatically when versions match.
 
 ## What is preserved
 
@@ -100,6 +105,30 @@ After the target image starts, NPM Improved waits for the Docker healthcheck and
 If startup or verification fails, the handoff restores the previous image setting and attempts to recreate the previously healthy application container.
 
 The final state and exact failure reason are saved to the Update page.
+
+## Reinstall Current Release
+
+Under **Settings → Update → Maintenance & Recovery**, choose **Reinstall Current Release** when you want to reapply the **latest stable release currently published on GitHub**, even if the installed version number is identical. This is an explicit manual action, not a background update.
+
+- An administrator must enter their current password. The backend refreshes GitHub release metadata and accepts **only** the official stable NPMi release tag.
+- NPMi enforces the same safety preflight as normal updates: no concurrent update, active database migration or restore; Shared MySQL mode is blocked; NPMX nodes are handled sequentially.
+- The native root-owned host updater first downloads the architecture-specific **GitHub Release image bundle and verifies its published SHA-256 checksum**. If the release bundle is unavailable, it falls back to the official GHCR tag.
+- The container is replaced **in place**, keeping the existing Compose configuration, data, certificates, port assignments, networks and database volumes. NGINX, the management API and control-plane health are rechecked.
+- When reinstalling an unchanged semantic version, the updater snapshots the **running image ID** under its supported local rollback tag *before* pulling the republished tag. This prevents automatic rollback from pointing back to the same newly downloaded image.
+- After the application is healthy, the native updater refreshes its own scripts from the published checksum-verified host-updater bundle, even for the same version. Regular periodic host-updater maintenance still skips unchanged versions.
+- Reinstall uses the same status progress and audit history as Update and displays the final result or rollback outcome.
+
+**Availability:** The native host updater must itself be updated to support safe same-version reinstalls. Complete a normal release upgrade (and ensure automatic native host-updater maintenance succeeds) before trying Reinstall Current Release.
+
+**NPMX:** Reinstall the secondary node, verify proxy routing and synchronization, then reinstall the primary separately. Never reinstall both nodes simultaneously.
+
+This option is useful when a security build is republished under an unchanged version number. The regular automatic version checker still only detects **newer semantic versions**. Reinstall is the explicit way to apply new bytes under the same tag; the UI reporting the same version does not prove a reinstallation took place.
+
+### Republishing an existing version (maintainers)
+
+Reinstall can retrieve changed release bytes under an unchanged version number, but the release must first be intentionally republished. Maintainers can open GitHub **Actions → Release → Run workflow**, choose the `develop` branch, and explicitly set **republish_current** to **true**. The publisher rebuilds the multi-architecture images, replaces the official release bundles and checksums, verifies the published downloads, and updates the existing release tag. Ordinary pushes remain immutable if a release already exists. Normal users cannot trigger this publishing operation from the NPMi Control Center.
+
+On the installed system, **Reinstall Current Release** is then the explicit way to obtain and apply the refreshed image. Do not infer that software has changed just because the displayed version is unchanged; use the Update status image digest and a runtime check to confirm the replacement.
 
 ## Restart
 

@@ -1,5 +1,7 @@
 import {
 	IconActivityHeartbeat,
+	IconArrowsExchange,
+	IconServer2,
 	IconChevronDown,
 	IconLock,
 	IconLogout,
@@ -11,12 +13,14 @@ import { useLocation } from "react-router-dom";
 import { LocalePicker, ThemeSwitcher } from "src/components";
 import { useAuthState } from "src/context";
 import { useHealth, useUser } from "src/hooks";
+import { useBackendNode } from "src/modules/BackendNode";
 import { T } from "src/locale";
 import { showChangePasswordModal, showTwoFactorModal, showUserModal } from "src/modals";
 import styles from "./SiteHeader.module.css";
 
 const routeTitles: Array<[RegExp, string, string]> = [
 	[/^\/$/, "Dashboard", "Overview"],
+	[/^\/analytics(?:\/|$)/, "Analytics Center", "Local-node traffic and enforcement"],
 	[/^\/nginx\/proxy/, "Proxy Hosts", "HTTP and HTTPS routing"],
 	[/^\/nginx\/redirection/, "Redirection Hosts", "Redirect rules"],
 	[/^\/nginx\/stream/, "Streams", "TCP and UDP forwarding"],
@@ -53,14 +57,18 @@ const resolveTitle = (pathname: string, search = "") => {
 	return routeTitles.find(([pattern]) => pattern.test(pathname)) || ["", "NPM Improved", "Administration"];
 };
 
-export function SiteHeader() {
+export function SiteHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onToggleMenu: () => void }) {
 	const { data: currentUser } = useUser("me");
 	const health = useHealth();
+	const node = useBackendNode();
 	const location = useLocation();
 	const isAdmin = currentUser?.roles.includes("admin");
 	const { logout } = useAuthState();
 	const [, title, subtitle] = resolveTitle(location.pathname, location.search);
 	const version = health.data?.version?.display || "";
+	const logicalNodeName = health.data?.node?.name || null;
+	const physicalHostname = node.hostname;
+	const displayNode = physicalHostname || logicalNodeName || "Unidentified";
 
 	return (
 		<header className={`${styles.header} npm-improved-header`}>
@@ -68,12 +76,10 @@ export function SiteHeader() {
 				<button
 					className={styles.menuButton}
 					type="button"
-					data-bs-toggle="collapse"
-					data-bs-target="#navbar-menu"
 					aria-controls="navbar-menu"
-					aria-expanded="false"
-					aria-label="Toggle navigation"
-					data-npmi-menu-toggle
+					aria-expanded={menuOpen}
+					aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+					onClick={onToggleMenu}
 				>
 					<IconMenu2 size={22} />
 				</button>
@@ -84,6 +90,23 @@ export function SiteHeader() {
 			</div>
 
 			<div className={styles.actions}>
+				<div
+					className={styles.nodePill}
+					role="status"
+					aria-live="polite"
+					title={physicalHostname
+						? node.switched
+							? `API backend changed from ${node.previousHostname} to ${physicalHostname}. A shared hostname may distribute requests to different nodes.`
+							: "Physical Linux hostname of the most recent identified NPM Improved API responder."
+						: logicalNodeName
+							? "NPMX configured node name from the latest health response. Physical Linux hostname is unavailable until the native host updater or host-name mount is installed."
+							: "Physical Linux hostname and NPMX node name are not available. Check host updater identity provisioning."}
+				>
+					<IconServer2 size={16} aria-hidden="true" />
+					<span className={styles.nodeLabel}>{physicalHostname ? "Host:" : logicalNodeName ? "NPMX:" : "Node:"}</span>
+					<strong className={styles.nodeHostname}>{displayNode}</strong>
+					{node.switched ? <IconArrowsExchange size={15} className={styles.nodeSwitched} aria-label="Node changed" /> : null}
+				</div>
 				<div className={styles.statusPill} title="NPM Improved control plane is responding">
 					<span className={styles.statusIcon}>
 						<IconActivityHeartbeat size={15} />

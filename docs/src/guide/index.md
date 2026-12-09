@@ -10,15 +10,7 @@ You can still create a hostname, point it at an app, turn on HTTPS, and move on.
 
 ## Project status
 
-NPM Improved **v1.2.4** refines the Control Center into a quieter, more conventional administration interface without changing the underlying workflows.
-
-The active integration branch is:
-
-```text
-develop
-```
-
-Stable Linux amd64 and arm64 images are published at `ghcr.io/gigabytegrove/npm-improved`. The included Docker installer remains the supported first-install and source-build path.
+NPM Improved [v1.8.0](https://github.com/gigabytegrove/npm-improved/releases/tag/v1.8.0) is the pinned stable installation release. The `develop` branch is for integration. Published Linux amd64 and arm64 images are available at `ghcr.io/gigabytegrove/npm-improved`; normal installation does not build source.
 
 Do not use an upstream Nginx Proxy Manager container image when you expect NPM Improved features to be present.
 
@@ -137,27 +129,35 @@ Managed HTTP protection profiles provide common request-rate and connection cont
 
 ## Quick start
 
-Requirements:
+NPM Improved runs as Linux containers on Docker. It is not tied to Ubuntu, Debian, or an x86-64 host OS. The v1.8.0 deployment targets **linux/amd64 and linux/arm64**. Use a compatible Docker Engine or Docker Desktop in Linux-container mode, including supported Linux distributions, Windows, macOS, and NAS platforms. Windows-native containers and other CPU architectures are not supported by these images. Host networking, storage permissions, and capability restrictions vary by platform.
 
-- Docker Engine 24 or newer;
-- Docker Compose v2;
-- Git.
+### Standard Docker Compose (recommended for portable deployment)
 
-For the simplest SQLite installation:
+Requires Docker and Docker Compose v2. No systemd, Linux package manager, Git clone, compilation, or local image build is needed.
+
+Create a dedicated project directory and save [compose.yaml](https://github.com/gigabytegrove/npm-improved/blob/develop/deploy/compose.yaml) into it as `compose.yaml` (use **Raw** or download the file on GitHub). This SQLite template contains only published image references and persistent mounts. From that directory, run these commands in your usual terminal, including PowerShell:
 
 ```bash
-git clone https://github.com/gigabytegrove/npm-improved.git
-cd npm-improved
-./scripts/install-docker sqlite
+docker compose pull
+docker compose up -d --no-build --pull never --wait --wait-timeout 240
+docker compose ps
 ```
 
-When the installer finishes, open:
+Open `http://localhost:81` on the Docker host, or port 81 on the remote Docker host. For alternate host ports, create a file named `.env` next to the Compose file:
 
-```text
-http://<your-server>:81
+```dotenv
+HTTP_PORT=8080
+ADMIN_PORT=8181
+HTTPS_PORT=8443
 ```
 
-For detailed installation, database, port, update, and storage guidance, see [Docker installation](/setup/) and [DOCKER.md](https://github.com/gigabytegrove/npm-improved/blob/develop/DOCKER.md).
+For example, the management UI then uses port 8181. Use the same project directory for all future operations.
+
+**Security:** Restrict the management port to a trusted network or VPN. The default SQLite template includes the release's firewall companion, which requires Docker support for `NET_ADMIN` in the application network namespace. If your host cannot grant this capability, explicitly deploy only the app with `docker compose pull app` followed by `docker compose up -d --no-build --pull never --wait app`; the companion's instance-level network filtering is then unavailable. Use an appropriate host firewall. This is a reduced-feature deployment, not a way to bypass a host security policy. Docker Desktop and NAS deployments must provide persistent writable storage with Linux-compatible file permissions. For clustered deployments set a unique `NPM_NODE_HOSTNAME` in `.env`.
+
+If a registry pull fails, stop and use the verified release archive recovery path in the Docker guide; never build from source.
+
+For database variants and optional native systemd lifecycle management, see [Docker installation](/setup/).
 
 ## Normal ports
 
@@ -197,3 +197,10 @@ Before upgrading a v1.x system, keep a current backup and verify the important p
 NPM Improved is based on [Nginx Proxy Manager](https://github.com/NginxProxyManager/nginx-proxy-manager) and retains the applicable upstream MIT license and attribution.
 
 Project page: [Gigabyte Grove Projects](https://www.gigabytegrove.com/projects)
+
+
+## Origins and brand identity
+
+NPM Improved is an independently maintained Gigabyte Grove project that originated as a fork of [Nginx Proxy Manager](https://github.com/NginxProxyManager/nginx-proxy-manager). It is not an official upstream release and is not affiliated with or endorsed by the upstream maintainers.
+
+Current NPM Improved visual branding is distinct from the upstream project's imagery. We acknowledge the original developers and contributors and retain applicable MIT license notices for inherited software. See the repository's [Origins and Credits](https://github.com/gigabytegrove/npm-improved/blob/develop/CREDITS.md) and [LICENSE](https://github.com/gigabytegrove/npm-improved/blob/develop/LICENSE) for details.

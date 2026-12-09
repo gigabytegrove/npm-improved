@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import _ from "lodash";
 import errs from "../lib/error.js";
 import { castJsonIfNeed } from "../lib/helpers.js";
@@ -10,9 +11,26 @@ import internalAuditLog from "./audit-log.js";
 import internalCertificate from "./certificate.js";
 import internalHost from "./host.js";
 import internalNginx from "./nginx.js";
+import internalInstanceSync from "./instance-sync.js";
 
 const omissions = () => {
 	return ["is_deleted", "owner.is_deleted"];
+};
+
+// Tag operation failures without leaking raw backend errors to the browser.
+const runProxyStage = async (stage, operation) => {
+	try {
+		return await operation();
+	} catch (err) {
+		logger.error(`Proxy host ${stage} failed:`, err);
+		if (err?.public) {
+			throw err;
+		}
+		throw new errs.ConfigurationError(
+			`Proxy host ${stage} failed. Check NPM Improved server logs for details.`,
+			err,
+		);
+	}
 };
 
 const internalProxyHost = {
@@ -29,6 +47,12 @@ const internalProxyHost = {
 			throw new errs.ValidationError(err instanceof Error ? err.message : String(err));
 		}
 		const createCertificate = thisData.certificate_id === "new";
+		const requestedTls = {
+			ssl_forced: Boolean(thisData.ssl_forced),
+			http2_support: Boolean(thisData.http2_support),
+			hsts_enabled: Boolean(thisData.hsts_enabled),
+			hsts_subdomains: Boolean(thisData.hsts_subdomains),
+		};
 		if (createCertificate) {
 			delete thisData.certificate_id;
 		}
@@ -53,28 +77,75 @@ const internalProxyHost = {
 		let freshRow;
 
 		try {
-			if (createCertificate) {
-				const cert = await internalCertificate.createQuickCertificate(access, thisData);
-				thisData.certificate_id = cert.id;
-				await proxyHostModel.query().where("id", row.id).patch({ certificate_id: cert.id });
-			}
-
+			// Stage and activate the HTTP host before asking Let's Encrypt
+			// for a certificate. No node may attempt the HTTP-01 challenge
+			// until all paired peers have installed this host configuration.
 			freshRow = await internalProxyHost.get(access, {
 				id: row.id,
 				expand: ["certificate", "owner", "access_list.[clients,items]"],
 			});
-
 			if (freshRow.enabled) {
-				const newMeta = await internalNginx.configure(proxyHostModel, "proxy_host", freshRow, {
-					userId: access.token.getUserId(1),
-					operation: "create",
+				freshRow.meta = await runProxyStage("HTTP host staging", () =>
+					internalNginx.configure(proxyHostModel, "proxy_host", freshRow, {
+						userId: access.token.getUserId(1),
+						operation: "create",
+					}));
+			}
+			if (createCertificate) {
+				if (!freshRow.enabled) {
+					throw new errs.ValidationError("Cannot issue a new HTTP-01 certificate until the proxy host is enabled");
+				}
+				if (!thisData.meta?.dns_challenge) {
+					await runProxyStage("NPMX host readiness", () =>
+					internalInstanceSync.awaitHostReadiness(row.id, freshRow.domain_names));
+				}
+				const cert = await runProxyStage("SSL certificate request", () =>
+					internalCertificate.createQuickCertificate(access, thisData, { coordinatedHost: true }));
+				thisData.certificate_id = cert.id;
+				await proxyHostModel.query().where("id", row.id).patch({
+					certificate_id: cert.id,
+					...internalHost.cleanSslHstsData({ ...requestedTls, certificate_id: cert.id }),
 				});
-				freshRow.meta = newMeta;
+				freshRow = await internalProxyHost.get(access, {
+					id: row.id,
+					expand: ["certificate", "owner", "access_list.[clients,items]"],
+				});
+				freshRow.meta = await runProxyStage("TLS host activation", () =>
+					internalNginx.configure(proxyHostModel, "proxy_host", freshRow, {
+						userId: access.token.getUserId(1),
+						operation: "activate-certificate",
+					}));
+				await runProxyStage("NPMX certificate distribution", () =>
+					internalInstanceSync.awaitHostReadiness(row.id, freshRow.domain_names, {
+						phase: "certificate", certificateId: cert.id,
+					}));
 			}
 		} catch (err) {
-			await deleteUncommittedRow(proxyHostModel, row.id).catch((rollbackErr) => {
-				logger.error("Failed to remove uncommitted proxy host:", rollbackErr.message);
-			});
+			// A new host may already have a generated .conf even if SSL
+			// issuance or a later step fails. Revert both filesystem and
+			// database; removing only the row leaves an active ghost vhost
+			// that can shadow a later host with the same hostname.
+			try {
+				const configPath = internalNginx.getConfigName("proxy_host", row.id);
+				if (fs.existsSync(configPath)) {
+					await internalNginx.removeConfigTransactional(
+						proxyHostModel,
+						"proxy_host",
+						row,
+						{ operation: "failed-create-rollback", recordRevision: false },
+					);
+				}
+				await deleteUncommittedRow(proxyHostModel, row.id);
+			} catch (rollbackErr) {
+				// Do not delete the database row if we could not remove its
+				// active Nginx config: the record must remain visible for
+				// diagnosis and recovery instead of creating a hidden orphan.
+				logger.error(`CRITICAL: rollback of failed proxy host #${row.id} was incomplete:`, rollbackErr);
+				throw new errs.ConfigurationError(
+					`Proxy host creation failed; rollback of host #${row.id} could not finish. The record was preserved for safe recovery. Check server logs.`,
+					rollbackErr,
+				);
+			}
 			throw err;
 		}
 
@@ -129,14 +200,6 @@ const internalProxyHost = {
 
 		const previousState = await snapshotModelRow(proxyHostModel, currentRow.id);
 
-		if (createCertificate) {
-			const cert = await internalCertificate.createQuickCertificate(access, {
-				domain_names: thisData.domain_names || currentRow.domain_names,
-				meta: _.assign({}, currentRow.meta, thisData.meta),
-			});
-			thisData.certificate_id = cert.id;
-		}
-
 		thisData = _.assign({}, { domain_names: currentRow.domain_names }, thisData);
 		thisData = internalHost.cleanSslHstsData(thisData, currentRow);
 		thisData = internalHost.cleanProtectionData(thisData, currentRow);
@@ -151,15 +214,65 @@ const internalProxyHost = {
 			});
 
 			if (updatedRow.enabled) {
-				const newMeta = await internalNginx.configure(proxyHostModel, "proxy_host", updatedRow, {
+				const newMeta = await runProxyStage("Nginx configuration", () => internalNginx.configure(proxyHostModel, "proxy_host", updatedRow, {
 					userId: access.token.getUserId(1),
 					operation: "update",
 					previousSnapshot: previousState,
-				});
+				}));
 				updatedRow.meta = newMeta;
+			}
+			if (createCertificate) {
+				if (!updatedRow.enabled) {
+					throw new errs.ValidationError("Cannot issue a new HTTP-01 certificate until the proxy host is enabled");
+				}
+				if (!thisData.meta?.dns_challenge) {
+					await runProxyStage("NPMX host readiness", () =>
+					internalInstanceSync.awaitHostReadiness(updatedRow.id, updatedRow.domain_names));
+				}
+				const cert = await runProxyStage("SSL certificate request", () =>
+					internalCertificate.createQuickCertificate(access, {
+						domain_names: updatedRow.domain_names,
+						meta: _.assign({}, currentRow.meta, thisData.meta),
+					}, { coordinatedHost: true }));
+				thisData.certificate_id = cert.id;
+				await proxyHostModel.query().where("id", updatedRow.id).patch({ certificate_id: cert.id });
+				updatedRow = await internalProxyHost.get(access, {
+					id: updatedRow.id,
+					expand: ["owner", "certificate", "access_list.[clients,items]"],
+				});
+				updatedRow.meta = await runProxyStage("TLS host activation", () =>
+					internalNginx.configure(proxyHostModel, "proxy_host", updatedRow, {
+						userId: access.token.getUserId(1),
+						operation: "activate-certificate",
+					}));
+				await runProxyStage("NPMX certificate distribution", () =>
+					internalInstanceSync.awaitHostReadiness(updatedRow.id, updatedRow.domain_names, {
+						phase: "certificate", certificateId: cert.id,
+					}));
 			}
 		} catch (err) {
 			await restoreModelRow(proxyHostModel, currentRow.id, previousState);
+			// The HTTP staging configuration might already have been reloaded.
+			// Restore the active Nginx host as well as the database snapshot.
+			try {
+				const restored = await internalProxyHost.get(access, {
+					id: currentRow.id,
+					expand: ["owner", "certificate", "access_list.[clients,items]"],
+				});
+				if (restored.enabled) {
+					await internalNginx.configure(proxyHostModel, "proxy_host", restored, {
+						userId: access.token.getUserId(1),
+						operation: "failed-certificate-rollback",
+						recordRevision: false,
+					});
+				}
+			} catch (rollbackError) {
+				logger.error("CRITICAL: proxy host update Nginx rollback failed:", rollbackError);
+				throw new errs.ConfigurationError(
+					"Proxy host update failed and the previous Nginx configuration could not be restored. Check server logs.",
+					rollbackError,
+				);
+			}
 			throw err;
 		}
 
