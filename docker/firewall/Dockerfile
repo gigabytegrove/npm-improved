@@ -1,4 +1,4 @@
-FROM golang:1.27.3-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 WORKDIR /src
 COPY docker/firewall/main.go .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/npm-firewall-agent main.go
