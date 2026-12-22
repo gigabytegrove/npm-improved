@@ -1,0 +1,14 @@
+# Overlay only the certificate correction on the verified v1.8.8 runtime.
+FROM npmi_qualified
+ARG BUILD_COMMIT
+ARG BUILD_DATE
+ENV NPM_BUILD_VERSION=1.8.9 NPM_BUILD_COMMIT=$BUILD_COMMIT NPM_BUILD_DATE=$BUILD_DATE
+COPY backend/internal/proxy-host.js /app/internal/proxy-host.js
+COPY backend/internal/certificate.js /app/internal/certificate.js
+COPY backend/lib/proxy-certificate-expansion.js /app/lib/proxy-certificate-expansion.js
+COPY backend/test/proxy-certificate-expansion.test.js /app/test/proxy-certificate-expansion.test.js
+RUN test "$(node -p 'require("/app/package.json").version')" = 1.8.8 && \
+    node -e 'const fs=require("node:fs");const f="/app/package.json";const p=JSON.parse(fs.readFileSync(f));p.version="1.8.9";fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n");' && \
+    node --check /app/internal/proxy-host.js && node --check /app/internal/certificate.js && \
+    node --test /app/test/proxy-certificate-expansion.test.js
+LABEL org.opencontainers.image.version=1.8.9 org.opencontainers.image.revision=$BUILD_COMMIT org.opencontainers.image.created=$BUILD_DATE
