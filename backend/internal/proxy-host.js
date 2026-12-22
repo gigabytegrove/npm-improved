@@ -200,6 +200,16 @@ const internalProxyHost = {
 
 		const previousState = await snapshotModelRow(proxyHostModel, currentRow.id);
 
+		// A retained managed certificate must cover all requested hostnames.
+		const expansion = !createCertificate && Array.isArray(thisData.domain_names) &&
+			currentRow.certificate_id &&
+			(thisData.certificate_id === undefined || thisData.certificate_id === currentRow.certificate_id)
+			? await internalCertificate.planProxyHostExpansion(access, currentRow.certificate_id, thisData.domain_names)
+			: null;
+		if (expansion && !(thisData.enabled ?? currentRow.enabled)) {
+			throw new errs.ValidationError("Enable the proxy host before adding hostnames that require a new SSL certificate");
+		}
+
 		thisData = _.assign({}, { domain_names: currentRow.domain_names }, thisData);
 		thisData = internalHost.cleanSslHstsData(thisData, currentRow);
 		thisData = internalHost.cleanProtectionData(thisData, currentRow);
@@ -221,19 +231,24 @@ const internalProxyHost = {
 				}));
 				updatedRow.meta = newMeta;
 			}
-			if (createCertificate) {
+			if (createCertificate || expansion) {
 				if (!updatedRow.enabled) {
 					throw new errs.ValidationError("Cannot issue a new HTTP-01 certificate until the proxy host is enabled");
 				}
-				if (!thisData.meta?.dns_challenge) {
+				const certificateData = expansion || {
+					domain_names: updatedRow.domain_names,
+					meta: _.assign({}, currentRow.meta, thisData.meta),
+				};
+				if (!certificateData.meta?.dns_challenge) {
 					await runProxyStage("NPMX host readiness", () =>
-					internalInstanceSync.awaitHostReadiness(updatedRow.id, updatedRow.domain_names));
+						internalInstanceSync.awaitHostReadiness(updatedRow.id, updatedRow.domain_names));
 				}
 				const cert = await runProxyStage("SSL certificate request", () =>
-					internalCertificate.createQuickCertificate(access, {
-						domain_names: updatedRow.domain_names,
-						meta: _.assign({}, currentRow.meta, thisData.meta),
-					}, { coordinatedHost: true }));
+					internalCertificate.createQuickCertificate(access, certificateData, {
+						coordinatedHost: true,
+						preserveLiveHosts: Boolean(expansion),
+						validateHostnames: Boolean(expansion),
+					}));
 				thisData.certificate_id = cert.id;
 				await proxyHostModel.query().where("id", updatedRow.id).patch({ certificate_id: cert.id });
 				updatedRow = await internalProxyHost.get(access, {

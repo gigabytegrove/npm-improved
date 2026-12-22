@@ -12,6 +12,7 @@ import { installPlugin } from "../lib/certbot.js";
 import { explainCertbotFailure, readNewCertbotLog, snapshotCertbotLog } from "../lib/certbot-diagnostics.js";
 import { applyAtomicCertificateFiles, runCertificateMutationWithRollback } from "../lib/certificate-transaction.js";
 import { calculateCertificateLifecycle, normalizeCertificateLifecyclePolicy } from "../lib/certificate-lifecycle.js";
+import { missingCertificateDomains, certificateDnsNames, replacementCertificateMeta } from "../lib/proxy-certificate-expansion.js";
 import { useLetsencryptServer, useLetsencryptStaging } from "../lib/config.js";
 import error from "../lib/error.js";
 import { restoreModelRow, snapshotModelRow } from "../lib/model-rollback.js";
@@ -364,7 +365,7 @@ const internalCertificate = {
 				// DNS-01 retains the legacy host suspension behavior. HTTP-01 no
 				// longer needs it: every host (including a private access-list host)
 				// has a dedicated ACME location, as does the default server.
-				if (certificate.meta?.dns_challenge) {
+				if (certificate.meta?.dns_challenge && !options.preserveLiveHosts) {
 					await internalCertificate.disableInUseHosts(inUseResult);
 				}
 
@@ -383,10 +384,10 @@ const internalCertificate = {
 						await internalCertificate.requestLetsEncryptSslWithDnsChallenge(certificate, user.email);
 						await internalNginx.reload();
 						// 6. Re-instate previously disabled hosts
-						await internalCertificate.enableInUseHosts(inUseResult);
+						if (!options.preserveLiveHosts) await internalCertificate.enableInUseHosts(inUseResult);
 					} catch (err) {
 						// In the event of failure, revert things and throw err back
-						await internalCertificate.enableInUseHosts(inUseResult);
+						if (!options.preserveLiveHosts) await internalCertificate.enableInUseHosts(inUseResult);
 						await internalNginx.reload();
 						throw err;
 					}
@@ -406,6 +407,15 @@ const internalCertificate = {
 					const certInfo = await internalCertificate.getCertificateInfoFromFile(
 						`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
 					);
+					if (options.validateHostnames) {
+						const livePath = internalCertificate.getLiveCertPath(certificate.id);
+						const issuedNames = certificateDnsNames(fs.readFileSync(`${livePath}/fullchain.pem`));
+						if (missingCertificateDomains(certificate.domain_names, issuedNames).length) {
+							throw new error.ValidationError("The issued SSL certificate does not cover every requested hostname");
+						}
+						await internalCertificate.getCertificateInfoFromFile(`${livePath}/fullchain.pem`, true);
+						await internalCertificate.validateCertificatePairFiles(`${livePath}/fullchain.pem`, `${livePath}/privkey.pem`);
+					}
 					const savedRow = await certificateModel
 						.query()
 						.patchAndFetchById(certificate.id, {
@@ -762,6 +772,25 @@ const internalCertificate = {
 	 * @param   {Array}    data.domain_names
 	 * @returns {Promise}
 	 */
+	planProxyHostExpansion: async (access, certificateId, domainNames) => {
+		const certificate = await certificateModel.query().findById(certificateId)
+			.where("is_deleted", 0).select("id", "provider", "domain_names");
+		if (certificate?.provider !== "letsencrypt" ||
+			!missingCertificateDomains(domainNames, certificate.domain_names).length) {
+			return null;
+		}
+		// Reuse DNS credentials only after checking management permission
+		// and visibility on the original certificate. Never use host-supplied meta.
+		await access.can("certificates:update", certificateId);
+		await internalCertificate.get(access, { id: certificateId });
+		await access.can("certificates:create", { provider: "letsencrypt", domain_names: domainNames });
+		const raw = await certificateModel.query().findById(certificateId).where("is_deleted", 0);
+		if (!raw || raw.provider !== "letsencrypt") {
+			throw new error.ValidationError("The original SSL certificate is no longer available");
+		}
+		return { domain_names: domainNames, meta: replacementCertificateMeta(raw.meta) };
+	},
+
 	createQuickCertificate: async (access, data, options = {}) => {
 		return await internalCertificate.create(access, {
 			provider: "letsencrypt",
