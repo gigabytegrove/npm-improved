@@ -21,6 +21,10 @@
 </p>
 <!-- GIGABYTE GROVE REPOSITORY BADGES END -->
 
+[![Join the Gigabyte Grove Discord](https://img.shields.io/badge/Discord-Join%20Our%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/6Nvbc5cjtj)
+
+**Join the Gigabyte Grove community.** Join our [official Discord community](https://discord.gg/6Nvbc5cjtj) to get faster help, connect with other users and developers, suggest features, test upcoming releases, and contribute to the development and continued support of this project.
+
 <p align="center">
   <a href="#quick-start-with-docker">Install</a> ·
   <a href="#features">Features</a> ·
@@ -168,9 +172,3 @@ Everything you expect from Nginx Proxy Manager — proxy and redirection hosts, 
 NPM Improved is an independently maintained **Gigabyte Grove** project originating from [Nginx Proxy Manager](https://github.com/NginxProxyManager/nginx-proxy-manager). It is not an official upstream release and is not affiliated with or endorsed by the upstream maintainers.
 
 The upstream MIT license and copyright notices are preserved in [LICENSE](LICENSE). NPM Improved uses its own Gigabyte Grove artwork. See [Origins and Credits](CREDITS.md) for attribution and licensing details.
-
-## Join the Gigabyte Grove Community
-
-[![Join the Gigabyte Grove Discord](https://img.shields.io/badge/Discord-Join%20Our%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/6Nvbc5cjtj)
-
-Join our [official Discord community](https://discord.gg/6Nvbc5cjtj) to get faster help, connect with other users and developers, suggest features, test upcoming releases, and contribute to the development and continued support of this project.
