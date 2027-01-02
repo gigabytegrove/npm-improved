@@ -7,7 +7,7 @@
 	"scripts": {
 		"dev": "vite",
 		"build": "yarn locale-compile && tsc && vite build",
-		"lint": "biome lint",
+		"lint": "biome lint --max-diagnostics=none",
 		"preview": "vite preview",
 		"prettier": "biome format --write ./src",
 		"locale-extract": "formatjs extract 'src/**/*.tsx'",

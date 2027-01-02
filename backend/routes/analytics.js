@@ -4,12 +4,12 @@ import { getHostTrafficIntelligence } from "../internal/host-traffic-intelligenc
 import os from "node:os";
 import { getServingNodeHostname } from "../lib/node-identity.js";
 import jwtdecode from "../lib/express/jwt-decode.js";
-import { addNodeBlockRule, deleteNodeBlockRule, listNodeBlockRules, getNodeBlockAudit, enableKnownScannerBlocking } from "../internal/analytics-blocking.js";
+import { addNodeBlockRule, deleteNodeBlockRule, listNodeBlockRules, getNodeBlockAudit, enableKnownScannerBlocking, getKnownScannerPolicy, setKnownScannerPolicy } from "../internal/analytics-blocking.js";
 import internalProxyHost from "../internal/proxy-host.js";
 import internalRedirectionHost from "../internal/redirection-host.js";
 import internalDeadHost from "../internal/dead-host.js";
 import internalStream from "../internal/stream.js";
-import { getNodeStreamAnalytics } from "../internal/stream-analytics.js";
+import { getNodeStreamAnalytics, getNodeStreamSessions } from "../internal/stream-analytics.js";
 import internalInstanceSync from "../internal/instance-sync.js";
 import {
   exportNodeAnalyticsCsv,
@@ -168,7 +168,7 @@ const authorizeWrite = async (res) => {
 router.get("/blocks", async (_req, res, next) => {
   try {
     await authorize(res);
-    res.status(200).send({ rules: listNodeBlockRules(), audit: getNodeBlockAudit() });
+    res.status(200).send({ rules: listNodeBlockRules(), audit: getNodeBlockAudit(), scanner_policy: getKnownScannerPolicy() });
   } catch (err) { next(err); }
 });
 router.post("/blocks", async (req, res, next) => {
@@ -202,4 +202,22 @@ router.post("/blocks/scanner-presets", async (_req, res, next) => {
   } catch (err) { next(err); }
 });
 
+router.put("/blocks/scanner-policy", async (req,res,next) => {
+  try {
+    await authorizeWrite(res);
+    res.status(200).send(setKnownScannerPolicy(req.body?.enabled,res.locals.access.token.getUserId(1)));
+  } catch (err) { next(err); }
+});
+router.get("/node/streams/sessions", async (req,res,next) => {
+  try {
+    await authorize(res);
+    res.status(200).send(getNodeStreamSessions({
+      hours:req.query.hours === undefined ? 24 : Number(req.query.hours),
+      streamId:req.query.stream_id === undefined ? null : Number(req.query.stream_id),
+      clientIp:req.query.ip || null,
+      limit:req.query.limit === undefined ? 50 : Number(req.query.limit),
+      offset:req.query.offset === undefined ? 0 : Number(req.query.offset),
+    }));
+  } catch (err) { next(err); }
+});
 export default router;
